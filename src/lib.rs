@@ -15,13 +15,7 @@ const HOOKS: [&str; 6] = [
     "api.mb.wallet.withdraw.before",
 ];
 
-fn own_slot() -> &'static str {
-    if env!("CARGO_PKG_NAME") == "usd-wallet-pc" {
-        "pc.global.body_end_html"
-    } else {
-        "mb.global.body_end_html"
-    }
-}
+const SLOTS: [&str; 2] = ["pc.global.body_end_html", "mb.global.body_end_html"];
 
 fn host_call(operation: &str, input: &Value) -> Result<Value, String> {
     let raw = lightsns::module::host::call(operation, &input.to_string())?;
@@ -41,7 +35,9 @@ fn register() -> Result<Value, String> {
     for hook in HOOKS {
         host_call("hook.on", &json!({"hook": hook}))?;
     }
-    host_call("slot.on", &json!({"slot": own_slot()}))?;
+    for slot in SLOTS {
+        host_call("slot.on", &json!({"slot": slot}))?;
+    }
     Ok(Value::Null)
 }
 
@@ -49,7 +45,9 @@ fn unregister() -> Result<Value, String> {
     for hook in HOOKS {
         host_call("hook.off", &json!({"hook": hook}))?;
     }
-    host_call("slot.off", &json!({"slot": own_slot()}))?;
+    for slot in SLOTS {
+        host_call("slot.off", &json!({"slot": slot}))?;
+    }
     Ok(Value::Null)
 }
 
@@ -241,14 +239,15 @@ fn dispatch(event: &str, input: &Value) -> Result<Value, String> {
         "install" | "update" | "enable" => register(),
         "disable" | "uninstall" => unregister(),
         "slot.html" => {
-            let slot = own_slot();
-            if input["slots"].as_array().is_some_and(|slots| slots.iter().any(|v| v.as_str() == Some(slot))) {
-                let mut output = Map::new();
-                output.insert(slot.to_string(), json!("<span class=\"usd-wallet-mount\" hidden></span>"));
-                Ok(Value::Object(output))
-            } else {
-                Ok(json!({}))
+            let mut output = Map::new();
+            if let Some(requested) = input["slots"].as_array() {
+                for slot in SLOTS {
+                    if requested.iter().any(|value| value.as_str() == Some(slot)) {
+                        output.insert(slot.to_string(), json!("<span class=\"usd-wallet-mount\" hidden></span>"));
+                    }
+                }
             }
+            Ok(Value::Object(output))
         }
         "api.pc.wallet.init" | "api.mb.wallet.init"
         | "api.pc.wallet.withdraw" | "api.mb.wallet.withdraw" => Ok(filter_response(input)),
@@ -269,6 +268,44 @@ export!(Module);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn global_slots_follow_host_request() {
+        let marker = json!("<span class=\"usd-wallet-mount\" hidden></span>");
+        for (input, expected) in [
+            (json!({"slots": ["pc.global.body_end_html"]}), json!({"pc.global.body_end_html": marker})),
+            (json!({"slots": ["mb.global.body_end_html"]}), json!({"mb.global.body_end_html": marker})),
+            (json!({"slots": ["mb.global.body_end_html", "unrelated", "pc.global.body_end_html", "pc.global.body_end_html"]}),
+             json!({"pc.global.body_end_html": marker, "mb.global.body_end_html": marker})),
+            (json!({"slots": ["unrelated"]}), json!({})),
+            (json!({"slots": []}), json!({})),
+            (json!({"slots": null}), json!({})),
+            (json!({}), json!({})),
+        ] {
+            assert_eq!(dispatch("slot.html", &input).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn wallet_hooks_cover_both_platforms() {
+        let valid = json!({"context": {"user_id": 1, "body": {
+            "channel": "bank", "account_name": "USDT", "account_extra": "Polygon",
+            "account_no": "0x000000000000000000000000000000000000dead"
+        }}});
+        let invalid = json!({"context": {"user_id": 1, "body": {"channel": "alipay"}}});
+        let response = json!({"value": {"code": 1, "data": {"withdraw": {
+            "channels": [{"key": "bank", "name": "银行卡"}, {"key": "alipay"}]
+        }}}});
+        for platform in ["pc", "mb"] {
+            let hook = format!("api.{platform}.wallet.withdraw.before");
+            assert_eq!(dispatch(&hook, &valid).unwrap(), Value::Null);
+            assert_eq!(dispatch(&hook, &invalid).unwrap()["code"], 403);
+            for action in ["init", "withdraw"] {
+                let filtered = dispatch(&format!("api.{platform}.wallet.{action}"), &response).unwrap();
+                assert_eq!(filtered["data"]["withdraw"]["channels"], json!([{"key": "bank", "name": "USDT"}]));
+            }
+        }
+    }
 
     #[test]
     fn address_validation() {

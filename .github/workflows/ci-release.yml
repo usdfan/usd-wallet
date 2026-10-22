@@ -1,0 +1,163 @@
+name: CI and Release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_TARGET_DIR: ${{ github.workspace }}/target
+  RUST_TOOLCHAIN: '1.99.1'
+
+jobs:
+  build:
+    name: Test and package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Validate package versions and release tag
+        id: version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        shell: python
+        run: |
+          import json
+          import os
+          import re
+          import tomllib
+          from pathlib import Path
+
+          versions = {}
+          manifest = json.loads(Path("manifest.json").read_text())
+          versions["manifest.json"] = manifest["module"]["version"]
+          if manifest["module"]["id"] != "usd-wallet":
+              raise SystemExit("Expected the unified usd-wallet module")
+          for name in ("Cargo.toml", "Cargo.lock"):
+              path = Path(name)
+              data = tomllib.loads(path.read_text())
+              package = data["package"]
+              if name == "Cargo.lock":
+                  package = next(p for p in package if p["name"] == manifest["module"]["id"])
+              if package["name"] != manifest["module"]["id"]:
+                  raise SystemExit(f"Module ID and crate name differ: {path}")
+              versions[str(path)] = package["version"]
+          if len(set(versions.values())) != 1:
+              raise SystemExit(f"Package versions must match: {versions}")
+          version = versions["manifest.json"]
+          if not re.fullmatch(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?", version):
+              raise SystemExit(f"Unsupported release version: {version}")
+          if os.environ["REF_TYPE"] == "tag" and os.environ["REF_NAME"] != f"v{version}":
+              raise SystemExit(f"Release tag must be v{version}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(f"version={version}\n")
+          print(f"Validated version: {version}")
+
+      - name: Install Rust and WASI P2 target
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target wasm32-wasip2
+          rustup default "$RUST_TOOLCHAIN"
+
+      - name: Check JavaScript syntax
+        run: node --check frontend/module.js
+
+      - name: Run Rust tests
+        run: cargo test --locked
+
+      - name: Compile the dual-platform WASI P2 component
+        run: cargo build --locked --release --target wasm32-wasip2
+
+      - name: Test packaging
+        run: python -m unittest discover -s tests -v
+
+      - name: Package and verify installer
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          python build.py --require-built
+          mkdir -p .build/release
+          cp "dist/usd-wallet-$VERSION.lsmod" dist/SHA256SUMS .build/release/
+          cd .build/release
+          sha256sum --check SHA256SUMS
+
+      - name: Upload verified installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: usd-wallet-${{ steps.version.outputs.version }}
+          path: .build/release/*
+          include-hidden-files: true
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: usd-wallet-${{ needs.build.outputs.version }}
+          path: release
+
+      - name: Verify downloaded installer
+        working-directory: release
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          test -s "usd-wallet-$VERSION.lsmod"
+          sha256sum --check SHA256SUMS
+
+      - name: Create release and upload assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          cat > "$RUNNER_TEMP/usd-wallet-release-notes.md" <<'EOF'
+          一个 `.lsmod` 同时支持 PC 和移动端，启用后重启 LightSNS 服务。
+          从 1.0.2 双包升级时，请先停用旧的 usd-wallet-pc 和 usd-wallet-mb，再启用 usd-wallet。
+          `SHA256SUMS` 可用于验证安装包完整性。
+
+          本插件改变前台金额显示及提现收款信息，不改变后端计价币种、支付结算币种或汇率。
+          自动构建通过不代表已完成 LightSNS 双端加载、真实提现与退款验收；上线前请按 README 验证。
+          EOF
+          extra_args=()
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            extra_args+=(--prerelease --latest=false)
+          fi
+          gh release create "$RELEASE_TAG" "release/usd-wallet-$VERSION.lsmod" release/SHA256SUMS \
+            --verify-tag --title "USD Wallet $RELEASE_TAG" \
+            --notes-file "$RUNNER_TEMP/usd-wallet-release-notes.md" --generate-notes \
+            "${extra_args[@]}"

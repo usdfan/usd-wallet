@@ -1,24 +1,36 @@
-# LightSNS USD Wallet 1.0.2
+# LightSNS USD Wallet 1.1.0
 
 本项目保留 LightSNS 原生钱包、余额记账和提现审核流程，只改变前台金额单位的显示，以及提现表单的收款信息。**显示为 USD 不会改变后端计价货币、支付网关结算货币或汇率。**
 
 ## 源码目录
 
-- `shared/`：PC 和移动端共用的 Rust/WASM 接口钩子、前端脚本、样式和 WIT 定义。
-- `pc/`、`mobile/`：两个 LightSNS 模块的清单、构建配置及已编译组件。
-- `build.py`：生成两个 `.lsmod` 安装包的打包脚本。
-- `dist/`：当前 1.0.2 版本的 PC 和移动端安装包。
+- `src/`、`wit/`：一份 Rust/WASM 后端，同时登记 PC 和移动端的钱包接口钩子及全局插槽。
+- `frontend/`：双端共用的前端脚本与样式。
+- `manifest.json`、`module.toml`、`Cargo.toml`：统一模块的清单和构建配置，模块 ID 为 `usd-wallet`。
+- `backend/module.wasm`：编译后的统一 WASI P2 组件。
+- `build.py`、`tests/`：单包打包脚本与打包校验测试。
+- `dist/`：当前版本的单个安装包及 `SHA256SUMS`。
 
 ## 安装包
 
-LightSNS 的 `gadget` 清单一次只能声明 `pc` 或 `mobile`，所以同一个项目提供两个必须同时安装的官方模块包：
+从 1.1.0 起只提供一个安装包：
 
-- `dist/usd-wallet-pc-1.0.2.lsmod`
-- `dist/usd-wallet-mb-1.0.2.lsmod`
+- `dist/usd-wallet-1.1.0.lsmod`
 
-两个包只在各自的全局 body-end 插槽加载脚本；都登记 PC 和移动端提现接口的服务端钩子。只安装其中一个也会保留服务端拦截，但只覆盖对应端的界面。
+模块同时登记 `pc.global.body_end_html` 和 `mb.global.body_end_html`，只向宿主本次请求的槽返回挂载标记，由宿主加载同一份 JS/CSS。后端同时处理两端钱包初始化、提现结果和提现入口守卫。移动端的脚本随页面外壳加载一次，并继续处理单页切换后出现的钱包表单。
 
-在 LightSNS 后台依次上传、启用两个 `.lsmod`，然后重启 LightSNS 服务，使 WASM 注册和前端资源生效。不要把包解压覆盖到官方 `pc/`、`mb/`、`static/` 或 Rust 二进制目录。
+`catalog.platform` 保持 `pc`，用于安装目录和后台归类；没有使用清单不接受的 `any`。双端覆盖通过登记两个全局插槽实现，后台仍只安装、启停一个模块。官方插槽机制是这一实现的依据，但 **LightSNS 01666 上的跨端资源加载尚未完成实机验收**，不能把本地测试通过当作宿主兼容性已确认。
+
+首次安装时，在 LightSNS 后台上传、启用这一个 `.lsmod`，然后重启 LightSNS 服务，使 WASM 注册和前端资源生效。不要把包解压覆盖到官方 `pc/`、`mb/`、`static/` 或 Rust 二进制目录。
+
+### 从 1.0.2 双包迁移
+
+1. 安排测试时段，在后台停用 `usd-wallet-pc` 和 `usd-wallet-mb` 两个旧模块。
+2. 上传并启用 `usd-wallet-1.1.0.lsmod`，重启 LightSNS 服务。新模块 ID 为 `usd-wallet`，这次迁移通过安装新模块完成。
+3. 完整刷新 PC 和移动端页面（移动端需重新加载页面外壳），确认金额显示、提现网络与地址输入、移动端切页后的表单、有效请求放行和无效请求拦截。禁用统一模块并刷新两端页面，确认恢复原状，再重新启用验证。
+4. 验收通过后可在后台卸载旧模块；若需回退，先停用统一模块，再启用两个旧模块并重启。旧版安装包可从 Git 历史或对应历史 Release 获取。
+
+迁移期间两个旧模块应保持停用，避免与统一模块重复登记和执行相同的钱包钩子。安装、停用或卸载模块时使用 LightSNS 后台管理操作。
 
 ## 上线前配置
 
@@ -41,12 +53,56 @@ LightSNS 的 `gadget` 清单一次只能声明 `pc` 或 `mobile`，所以同一�
 
 ## 本地验证状态
 
-- PC、移动端 WASI P2 组件已编译；`.lsmod` 信封、SHA-256、zstd tar 成员和组件头已检查。
-- Rust 单元测试覆盖渠道拒绝、地址校验与移动端按货币渠道过滤；前端 JavaScript 通过语法检查。
-- **尚未在运行中的 LightSNS 上完成真实提现申请、冻结、管理员审核、拒绝退款和人工打款验证。**用户要求暂缓站点测试，因此 `bank` 对钱包地址的实际接收行为尚未得到交易级确认。上线前必须用测试账户完成一笔申请和拒绝退款，再做人工打款验收。
+- 统一 WASI P2 组件已编译；单包 `.lsmod` 信封、SHA-256、zstd tar 成员和组件头已检查。
+- Rust 单元测试覆盖双端插槽分发、两端接口守卫与响应过滤、地址校验和移动端按货币渠道过滤；打包测试覆盖产物内容、CI 禁止回退旧二进制及损坏包拒绝；前端 JavaScript 通过语法检查。
+- **尚未在运行中的 LightSNS 上完成单模块跨端加载、真实提现申请、冻结、管理员审核、拒绝退款和人工打款验证。**`bank` 对钱包地址的实际接收行为尚未得到交易级确认。上线前必须按迁移步骤验收双端，并用测试账户完成一笔申请和拒绝退款，再做人工打款验收。
 
 ## 重新构建
 
-安装 Rust 1.85+、`wasm32-wasip2` 目标，以及 Python `zstandard` 或 Node.js 24+，分别构建 `pc/Cargo.toml`、`mobile/Cargo.toml` 的 release WASM，并让两者共用 `usd-wallet/target` 目录。然后运行 `python build.py`。仅修改前端时可复用各模块 `backend/module.wasm`，直接运行打包脚本。脚本将共用前端资源与两个 WASM 组件复制到各自模块目录，生成并校验两个 `.lsmod`。
+使用 Rust 1.99.1、Python 3.9+，以及 Python `zstandard` 或 Node.js 24+。在项目根目录执行：
+
+```bash
+rustup target add wasm32-wasip2
+cargo test --locked
+cargo build --locked --release --target wasm32-wasip2
+python3 -m unittest discover -s tests -v
+python3 build.py --require-built
+```
+
+脚本读取 `target/wasm32-wasip2/release/usd_wallet.wasm`（也支持 `CARGO_TARGET_DIR`），更新 `backend/module.wasm`，生成并校验单个 `.lsmod`，同时写入 `dist/SHA256SUMS`。`--require-built` 要求存在编译输出；仅修改前端且没有编译输出时，可运行 `python3 build.py` 复用统一模块的 `backend/module.wasm`。
 
 参考：[LightSNS 模块开发](https://lightsns.com/docs/module)、[页面注入槽](https://lightsns.com/docs/module/slots)、[接口钩子](https://lightsns.com/docs/module/api-hooks)、[钱包接口](https://lightsns.com/docs/api/payment)。
+
+## GitHub Actions 自动构建与发布
+
+工作流位于 [`.github/workflows/ci-release.yml`](.github/workflows/ci-release.yml)。推送到 GitHub 后，在仓库的 **Actions → CI and Release** 查看执行结果。
+
+| 触发方式 | 执行结果 |
+| --- | --- |
+| 推送到 `main`、向 `main` 提交 Pull Request | 检查版本一致性、JavaScript 语法，运行 Rust 与打包测试，从源码编译统一 WASM，打包并校验一个 `.lsmod` |
+| Actions 页面手动运行工作流 | 执行相同构建，供下载测试安装包 |
+| 推送 `v版本号` 标签，例如 `v1.1.0` | 构建成功后自动创建 GitHub Release，附上一个双端安装包和 `SHA256SUMS` |
+
+每次成功构建都会保存 Actions artifact，保留 14 天。正式安装包从 [GitHub Releases](https://github.com/usdfan/usd-wallet/releases) 下载。发布作业使用 GitHub 自动提供的 `GITHUB_TOKEN`，通过 `contents: write` 创建 Release，无需额外配置 PAT 或服务器密钥；仓库或组织策略需允许此工作流运行及写入 Release。参见 [GitHub Token 权限说明](https://docs.github.com/en/actions/tutorials/authenticate-with-github_token)。
+
+CI 使用 Rust **1.99.1**、`wasm32-wasip2`、Python 3.12 和 Node.js 24；通过 Node.js 内置 zstd 完成打包，无需安装 Python 压缩依赖。Cargo 使用根目录的单个清单和 lockfile，以 `--locked` 编译。每次发布都重新编译后端，只上传当前版本的统一安装包和校验文件。GitHub Actions 固定到具体提交，升级时需一起更新哈希和版本注释。
+
+### 发布新版本
+
+1. 同步修改 `manifest.json`、`Cargo.toml` 的版本，并更新 README 的版本说明。
+2. 更新 `Cargo.lock` 中本项目的版本并运行测试（不需要升级第三方依赖）：
+
+   ```bash
+   cargo test
+   ```
+
+3. 提交并推送这些修改，确认 `main` 的 CI 成功后，推送对应标签：
+
+   ```bash
+   git tag -a v1.1.0 -m "USD Wallet 1.1.0"
+   git push origin v1.1.0
+   ```
+
+标签必须与 `manifest.json`、`Cargo.toml` 和 `Cargo.lock` 中的项目版本完全一致，否则构建会失败。`v1.1.1-rc.1` 这类预发布标签会自动标为 Pre-release。手动运行工作流只生成测试产物，不创建 Release。
+
+工作流不会覆盖已有同名 Release；已发布版本需要修复时应增加版本号。此流程负责构建及发布下载文件，安装到 LightSNS 后台仍按本文的安装步骤操作。
