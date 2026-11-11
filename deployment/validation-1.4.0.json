@@ -1,0 +1,78 @@
+{
+  "version": "1.4.0",
+  "date": "2026-10-30",
+  "checks": {
+    "rust_tests": {
+      "passed": 19,
+      "failed": 0
+    },
+    "cloudflare_flow_tests": {
+      "runtime": "Node v24.18.0 with node:sqlite",
+      "passed": 37,
+      "failed": 0
+    },
+    "package_tests": {
+      "passed": 6,
+      "failed": 0
+    },
+    "wasm_release_build": "passed: wasm32-wasip2",
+    "wrangler_configuration": "passed: official Wrangler parser",
+    "worker_bundle": "passed: esbuild ESM",
+    "admin_syntax": "passed",
+    "miniapp_browser": "passed with mocked Telegram SDK and server: unbound, external browser button, recheck, approved, return to chat",
+    "miniapp_mobile_layout": "passed at 390px viewport, no horizontal overflow"
+  },
+  "cloudflare_native_runtime": {
+    "status": "not_run_on_local_platform",
+    "tests_provided": 6,
+    "reason": "macOS 12 system libc++ cannot start the installed workerd runtime; Ubuntu CI has not been triggered"
+  },
+  "deployment": {
+    "worker_url": "https://usdfan-telegram.xcam.workers.dev",
+    "worker_published": true,
+    "worker_deployment_id": "e92f1145ef994af59d57d611df69c2f4",
+    "worker_health_version": "1.4.0",
+    "lightsns_installed": true,
+    "lightsns_version": "1.4.0",
+    "configuration_synced": true,
+    "mode": "auto",
+    "join_flow": "miniapp",
+    "bot_username": "usdfan_bot",
+    "chat_id": "-1002382986527",
+    "welcome_template": "欢迎 {username} 加入 USD.FAN！",
+    "miniapp_guard_enabled": true,
+    "real_miniapp_join_verified": true,
+    "platform_setup_deferred_by_user": false,
+    "platform_setup_pending": null,
+    "preserve_running_legacy_approval": false,
+    "blocked_by": null,
+    "temporary_api_token_created": true,
+    "temporary_api_token_revoked": true,
+    "revoked_token_http_status": 401,
+    "temporary_token_file_deleted": true,
+    "signed_probe_features": [
+      "miniapp_v1",
+      "welcome_v1"
+    ],
+    "replayed_control_http_status": 409,
+    "forged_webhook_http_status": 403,
+    "forged_miniapp_http_status": 401,
+    "webhook_owned": true,
+    "webhook_pending_updates": 0,
+    "webhook_delivery_error": false,
+    "existing_audit_records_preserved": {
+      "approved": 3,
+      "declined": 2
+    },
+    "idle_alarm": 1793354340591,
+    "real_welcome_send_and_delete_verified": true,
+    "guard_bot_username": "usdfan_bot",
+    "supports_join_request_queries": true,
+    "active_source_revision": "c8076e9a183efc8ea9fbd60fe9983fba8f24c54c06d85bdd2126486068652e67",
+    "welcome_counts": {
+      "delete": 1,
+      "done": 1
+    },
+    "real_miniapp_join_evidence": "2026-10-30: 用户确认 Telegram 直接弹出 USD.FAN 入群审核页，并审核通过。"
+  }
+}

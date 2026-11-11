@@ -1,7 +1,14 @@
 /target/
 /.build/
+/.deployment-private/
 __pycache__/
 *.pyc
 .idea/
 .vscode/
 .DS_Store
+/cloudflare/node_modules/
+/cloudflare/.wrangler/
+/cloudflare/.dev.vars
+/cloudflare/.dev.vars.*
+/cloudflare/.env
+/cloudflare/.env.*

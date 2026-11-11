@@ -1,0 +1,26 @@
+<div class="usdfan-tg" id="usdfan-tg-admin">
+  <div class="usdfan-tg-heading"><h2>Telegram 群审核</h2><p>新成员申请由 Cloudflare 处理，资格以论坛当前绑定和账号状态为准。现有群成员继续保留。</p></div>
+  <div id="usdfan-tg-message" role="status" aria-live="polite"></div>
+  <div class="usdfan-tg-card"><h3>审核设置</h3>
+    <p id="usdfan-tg-native"></p>
+    <form id="usdfan-tg-form">
+      <label>运行模式<select name="mode"><option value="off">关闭</option><option value="observe">仅记录判断</option><option value="auto">自动审核</option></select></label>
+      <label>入群流程<select name="join_flow"><option value="miniapp">Mini App 审核页</option><option value="legacy">普通入群申请</option></select><small>审核页直接识别 Telegram 身份，已绑定用户无需登录论坛。使用前需在 Telegram 启用 Bot 的入群查询能力，并将其选为目标群的 Guard Bot。</small></label>
+      <label>目标群<input name="group" placeholder="@群用户名 或 -100… 群 ID" autocomplete="off"><small>公开群需开启审批新成员，Bot 需有管理员审批权限。</small></label>
+      <label>Cloudflare Worker 地址<input name="worker_url" type="url" required placeholder="https://usdfan-telegram.你的子域.workers.dev" autocomplete="off"><small>填写不带路径的 HTTPS 地址。</small></label>
+      <label>配对密钥<input name="pairing_secret" type="password" autocomplete="new-password" spellcheck="false" placeholder="首次填写；已配对时留空保留"><small>使用部署时配置的 BRIDGE_SECRET。保存后不回显。</small></label>
+      <label>绑定入口<input name="bind_url" type="url" placeholder="留空使用论坛首页"><small>填写本站已有的账号设置地址；留空时提示用户从首页登录。</small></label>
+      <label>未绑定时的说明<textarea name="instruction" rows="3" maxlength="1000" required></textarea></label>
+      <label>入群欢迎语<textarea name="welcome_template" rows="3" maxlength="1000" placeholder="欢迎 {username} 加入 USD.FAN！"></textarea><small>支持 {username}（完整的 Telegram 用户名，无用户名时取完整昵称）、{userid}（Telegram 数字 ID）。按纯文本发送，成功发送 120 秒后删除；留空关闭欢迎消息。</small></label>
+      <div class="usdfan-tg-actions"><button type="submit" class="adminx-btn adminx-btn-primary">保存并同步</button><button type="button" data-tg-action="sync" class="adminx-btn">重新同步原生 Bot 配置</button></div>
+    </form>
+  </div>
+  <div class="usdfan-tg-card"><h3>云端状态</h3><p id="usdfan-tg-sync"></p><div id="usdfan-tg-status">点击刷新状态查看 Cloudflare。</div>
+    <div class="usdfan-tg-actions"><button type="button" data-tg-action="status" class="adminx-btn">刷新状态</button><button type="button" data-tg-action="webhook_status" class="adminx-btn">检查 Webhook</button><button type="button" data-tg-action="webhook_register" class="adminx-btn">注册 / 修复 Webhook</button><button type="button" data-tg-action="webhook_remove" class="adminx-btn">停止审核并移除 Webhook</button></div>
+  </div>
+  <div class="usdfan-tg-card"><h3>审核记录</h3>
+    <div class="usdfan-tg-actions"><select id="usdfan-tg-filter" aria-label="筛选审核状态"><option value="">全部</option><option value="awaiting_binding">等待用户绑定</option><option value="approved">已批准</option><option value="declined">已拒绝</option><option value="observed">仅记录</option><option value="retry">等待重试</option><option value="manual">待人工处理</option><option value="closed">申请已结束</option></select><button type="button" data-tg-action="events" class="adminx-btn">刷新记录</button></div>
+    <div class="usdfan-tg-table"><table><thead><tr><th>申请时间</th><th>Telegram ID</th><th>状态</th><th>原因</th><th>尝试次数</th><th>欢迎消息</th><th>操作</th></tr></thead><tbody id="usdfan-tg-events"><tr><td colspan="7">尚未读取</td></tr></tbody></table></div>
+    <div class="usdfan-tg-actions"><button type="button" data-tg-page="previous" class="adminx-btn">上一页</button><span id="usdfan-tg-page">1</span><button type="button" data-tg-page="next" class="adminx-btn">下一页</button></div>
+  </div>
+</div>

@@ -57,8 +57,9 @@ jobs:
           versions = {}
           manifest = json.loads(Path("manifest.json").read_text())
           versions["manifest.json"] = manifest["module"]["version"]
-          if manifest["module"]["id"] != "usd-wallet":
-              raise SystemExit("Expected the unified usd-wallet module")
+          versions["cloudflare/package.json"] = json.loads(Path("cloudflare/package.json").read_text())["version"]
+          if manifest["module"]["id"] != "usdfan-enhance":
+              raise SystemExit("Expected the unified usdfan-enhance module")
           for name in ("Cargo.toml", "Cargo.lock"):
               path = Path(name)
               data = tomllib.loads(path.read_text())
@@ -85,7 +86,18 @@ jobs:
           rustup default "$RUST_TOOLCHAIN"
 
       - name: Check JavaScript syntax
-        run: node --check frontend/module.js
+        run: |
+          node --check frontend/module.js
+          node --check frontend/admin.js
+
+      - name: Test Cloudflare bot and runtime
+        working-directory: cloudflare
+        run: |
+          npm ci
+          npm run check
+          npm test
+          npm run test:runtime
+          npm run dry-run
 
       - name: Run Rust tests
         run: cargo test --locked
@@ -102,14 +114,14 @@ jobs:
         run: |
           python build.py --require-built
           mkdir -p .build/release
-          cp "dist/usd-wallet-$VERSION.lsmod" dist/SHA256SUMS .build/release/
+          cp "dist/usdfan-enhance-$VERSION.lsmod" "dist/usdfan-telegram-worker-$VERSION.zip" dist/SHA256SUMS .build/release/
           cd .build/release
           sha256sum --check SHA256SUMS
 
       - name: Upload verified installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: usd-wallet-${{ steps.version.outputs.version }}
+          name: usdfan-enhance-${{ steps.version.outputs.version }}
           path: .build/release/*
           include-hidden-files: true
           if-no-files-found: error
@@ -127,7 +139,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: usd-wallet-${{ needs.build.outputs.version }}
+          name: usdfan-enhance-${{ needs.build.outputs.version }}
           path: release
 
       - name: Verify downloaded installer
@@ -135,7 +147,7 @@ jobs:
         env:
           VERSION: ${{ needs.build.outputs.version }}
         run: |
-          test -s "usd-wallet-$VERSION.lsmod"
+          test -s "usdfan-enhance-$VERSION.lsmod"
           sha256sum --check SHA256SUMS
 
       - name: Create release and upload assets
@@ -145,9 +157,16 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
           VERSION: ${{ needs.build.outputs.version }}
         run: |
-          cat > "$RUNNER_TEMP/usd-wallet-release-notes.md" <<'EOF'
+          cat > "$RUNNER_TEMP/usdfan-enhance-release-notes.md" <<'EOF'
           一个 `.lsmod` 同时支持 PC 和移动端，启用后重启 LightSNS 服务。
-          从 1.0.2 双包升级时，请先停用旧的 usd-wallet-pc 和 usd-wallet-mb，再启用 usd-wallet。
+          从 usd-wallet 1.1.0 升级时，请先停用 usd-wallet，再启用 usdfan-enhance。
+          更早的双包版本请先停用 usd-wallet-pc 和 usd-wallet-mb。
+          在模块设置中配置电脑端导航按钮及其可见范围，默认按钮列表为空。
+          Telegram 群审核由独立的 Cloudflare Worker + SQLite Durable Object 执行。
+          配套 Worker ZIP 包含部署说明；Bot 配置复用原生 Telegram 登录设置。
+          支持 Telegram Mini App 入群审核页，未绑定用户可在外部浏览器绑定后返回重查。
+          欢迎语支持 {username} 与 {userid}，显示完整用户名，成功发送后 120 秒安排删除。
+          先在测试群验收，再开启目标群自动审核。
           `SHA256SUMS` 可用于验证安装包完整性。
 
           本插件改变前台金额显示及提现收款信息，不改变后端计价币种、支付结算币种或汇率。
@@ -157,7 +176,7 @@ jobs:
           if [[ "$RELEASE_TAG" == *-* ]]; then
             extra_args+=(--prerelease --latest=false)
           fi
-          gh release create "$RELEASE_TAG" "release/usd-wallet-$VERSION.lsmod" release/SHA256SUMS \
-            --verify-tag --title "USD Wallet $RELEASE_TAG" \
-            --notes-file "$RUNNER_TEMP/usd-wallet-release-notes.md" --generate-notes \
+          gh release create "$RELEASE_TAG" "release/usdfan-enhance-$VERSION.lsmod" "release/usdfan-telegram-worker-$VERSION.zip" release/SHA256SUMS \
+            --verify-tag --title "USD.FAN Enhance $RELEASE_TAG" \
+            --notes-file "$RUNNER_TEMP/usdfan-enhance-release-notes.md" --generate-notes \
             "${extra_args[@]}"

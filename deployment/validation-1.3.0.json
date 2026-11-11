@@ -1,0 +1,70 @@
+{
+  "version": "1.3.0",
+  "date": "2026-10-27",
+  "rust_toolchain": "1.99.1",
+  "target": "wasm32-wasip2",
+  "checks": {
+    "rust_tests": {
+      "passed": 16,
+      "failed": 0
+    },
+    "cloudflare_flow_tests": {
+      "runtime": "Node v24.18.0 with node:sqlite",
+      "passed": 22,
+      "failed": 0
+    },
+    "package_tests": {
+      "passed": 6,
+      "failed": 0
+    },
+    "wasm_release_build": "passed",
+    "frontend_syntax": "passed",
+    "admin_browser_with_mock_backend": "passed: save, full API URL, secret cleared, records rendered as text",
+    "wrangler_configuration": "passed: official Wrangler 4.153.0 parser",
+    "worker_bundle": "passed: esbuild ESM bundle",
+    "admin_live_page": {
+      "status": "passed",
+      "site_version": "01759",
+      "installed_module_version": "1.3.0",
+      "module_enabled": true,
+      "page_route": "#page=modpage-usdfan-enhance",
+      "sidebar_placement": "after system tools group at bottom",
+      "native_bot_detected": true,
+      "worker_paired_and_synced": true,
+      "mode": "off"
+    },
+    "cloudflare_live": {
+      "status": "passed",
+      "worker_url": "https://usdfan-telegram.xcam.workers.dev",
+      "health_http": 200,
+      "signed_configuration_sync_http": 200,
+      "sqlite_control_replay_http": 409,
+      "forged_control_http": 401,
+      "forged_webhook_http": 403,
+      "native_bot_identity_verified": true,
+      "webhook_configured": false,
+      "pending_records": 0,
+      "next_alarm_at": null
+    }
+  },
+  "cloudflare_native_runtime": {
+    "status": "blocked_on_local_platform",
+    "tests_provided": 4,
+    "reason": "macOS 12.7.6 system libc++ cannot start current workerd; current Vitest native toolchain also unavailable in the embedded runtime",
+    "ci": "Ubuntu 24.04 + Node 24 runs npm run test:runtime and npm run dry-run; CI has not been triggered in this session"
+  },
+  "deployment": {
+    "lightsns_installed": true,
+    "worker_published": true,
+    "worker_url": "https://usdfan-telegram.xcam.workers.dev",
+    "migration_tag": "v1",
+    "durable_object_class": "TelegramGate",
+    "storage_backend": "sqlite",
+    "forum_paired_and_synced": true,
+    "mode": "off",
+    "target_group_configured": false,
+    "paid_services_enabled": false,
+    "temporary_cloudflare_api_token_revoked": true,
+    "real_telegram_test_group_verified": false
+  }
+}

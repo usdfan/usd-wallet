@@ -1,0 +1,21 @@
+{
+  "name": "usdfan-telegram",
+  "version": "1.4.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "test:runtime": "vitest run",
+    "check": "node --check src/protocol.mjs && node --check src/gate.mjs && node --check src/index.mjs && node --check src/miniapp-auth.mjs && node --check src/miniapp.mjs",
+    "deploy": "wrangler deploy",
+    "dry-run": "wrangler deploy --dry-run"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.4.8",
+    "vitest": "4.1.0",
+    "wrangler": "4.153.0"
+  }
+}

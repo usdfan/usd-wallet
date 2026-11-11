@@ -1,8 +1,8 @@
 (function () {
     'use strict';
 
-    if (window.__usdWalletLoaded) return;
-    window.__usdWalletLoaded = true;
+    if (window.__usdfanEnhanceLoaded) return;
+    window.__usdfanEnhanceLoaded = true;
 
     var NETWORKS = ['TRC20', 'ERC20', 'Polygon'];
     var pending = new Set();

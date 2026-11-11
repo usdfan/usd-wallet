@@ -4,9 +4,13 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use tiny_keccak::{Hasher, Keccak};
 
+mod navigation;
+mod telegram;
+
 struct Module;
 
-const HOOKS: [&str; 6] = [
+const HOOKS: [&str; 7] = [
+    "api.pc.sns.index",
     "api.pc.wallet.init",
     "api.mb.wallet.init",
     "api.pc.wallet.withdraw",
@@ -236,8 +240,16 @@ fn before_withdraw(input: &Value) -> Value {
 
 fn dispatch(event: &str, input: &Value) -> Result<Value, String> {
     match event {
-        "install" | "update" | "enable" => register(),
-        "disable" | "uninstall" => unregister(),
+        "install" | "update" | "enable" => {
+            telegram::initialize(&mut host_call, true)?;
+            register()
+        },
+        "disable" | "uninstall" => {
+            telegram::shutdown(&mut host_call)?;
+            unregister()
+        },
+        "admin.page" => telegram::handle(event, input, host_call),
+        action if action.starts_with("telegram_") => telegram::handle(action, input, host_call),
         "slot.html" => {
             let mut output = Map::new();
             if let Some(requested) = input["slots"].as_array() {
@@ -249,6 +261,7 @@ fn dispatch(event: &str, input: &Value) -> Result<Value, String> {
             }
             Ok(Value::Object(output))
         }
+        "api.pc.sns.index" => Ok(navigation::filter(input, host_call)),
         "api.pc.wallet.init" | "api.mb.wallet.init"
         | "api.pc.wallet.withdraw" | "api.mb.wallet.withdraw" => Ok(filter_response(input)),
         "api.pc.wallet.withdraw.before" | "api.mb.wallet.withdraw.before" => Ok(before_withdraw(input)),

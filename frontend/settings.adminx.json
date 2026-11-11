@@ -1,0 +1,93 @@
+{
+  "name": "USD.FAN 社区增强",
+  "title": "USD.FAN 社区增强设置",
+  "icon": "remix-icon ri-puzzle-line",
+  "description": "配置权限导航；Telegram 入群审核请打开后台侧栏的「Telegram 群审核」。",
+  "fields": [
+    {
+      "type": "notice",
+      "style": "info",
+      "content": "Telegram 入群审核在后台侧栏「Telegram 群审核」中管理，包含 Cloudflare 配对、群配置、审核记录和失败重试。Bot Username 和 Token 复用主题设置 → 登录注册 → 第三方登录 → Telegram。"
+    },
+    {
+      "type": "notice",
+      "style": "info",
+      "content": "按钮追加在电脑端 SNS 原有菜单末尾，仅向符合可见范围的用户显示。此处控制菜单入口；目标页面的访问权限由对应页面或板块配置。"
+    },
+    {
+      "id": "usdfan_enhance_nav_buttons",
+      "type": "group",
+      "title": "电脑端导航按钮",
+      "button_title": "添加按钮",
+      "title_field": "name",
+      "default": [],
+      "subtitle": "可拖动排序，停用或删除后不再显示。左侧菜单被小工具占用时，请先调整首页左侧小工具。",
+      "fields": [
+        {
+          "id": "enabled",
+          "type": "switcher",
+          "title": "启用",
+          "default": true
+        },
+        {
+          "id": "name",
+          "type": "text",
+          "title": "按钮名称",
+          "required": true,
+          "i18n": true,
+          "maxlength": 80
+        },
+        {
+          "id": "desc",
+          "type": "text",
+          "title": "按钮描述",
+          "i18n": true,
+          "maxlength": 200
+        },
+        {
+          "id": "icon",
+          "type": "icon",
+          "title": "图标",
+          "default": "",
+          "desc": "支持 Remix 图标类名或图标选择器生成的 i 标签，留空不显示图标。"
+        },
+        {
+          "id": "link",
+          "type": "text",
+          "title": "链接地址",
+          "required": true,
+          "desc": "填写以 / 开头的站内地址，或完整的 http://、https:// 地址。"
+        },
+        {
+          "id": "target",
+          "type": "switcher",
+          "title": "新窗口打开",
+          "default": false
+        },
+        {
+          "id": "power",
+          "type": "select",
+          "title": "可见范围",
+          "options_from": "visibility",
+          "options": {},
+          "default": "verify"
+        },
+        {
+          "id": "verify_types",
+          "type": "checkbox",
+          "title": "指定认证类型",
+          "options_from": "verify_types",
+          "options": {},
+          "inline": true,
+          "default": [],
+          "dependency": [
+            "power",
+            "==",
+            "verify"
+          ],
+          "desc": "不勾选表示任意有效站内认证；勾选后仅持有所选认证类型的用户可见。"
+        }
+      ]
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 [package]
-name = "usd-wallet"
-version = "1.1.0"
+name = "usdfan-enhance"
+version = "1.4.0"
 edition = "2021"
 
 [lib]

@@ -1,0 +1,87 @@
+(function () {
+  'use strict';
+  var states = { queued: '等待处理', processing: '处理中', retry: '等待重试', awaiting_binding: '等待用户绑定', manual: '待人工处理', approved: '已批准', declined: '已拒绝', observed: '仅记录', closed: '申请已结束', superseded: '已有新申请' };
+  var reasons = { bound: '已绑定且账号有效', unbound: '尚未绑定', account_unavailable: '账号不可用', paused: '已暂停', before_activation: '早于自动审核启用时间', old_request: '历史申请', configuration_changed: '配置已变化', configuration_inactive: '审核未启用', forum_unavailable: '论坛暂时无法查询', forum_invalid_response: '论坛返回无效', telegram_rate_limited: 'Telegram 限流', telegram_permission_denied: 'Telegram 权限不足', telegram_transport: 'Telegram 请求结果待核对', bot_token_invalid: 'Bot 凭据无效', invite_permission_lost: 'Bot 审批权限已丢失', membership_confirmed: '已核实当前是群成员', request_already_closed: '申请已被处理或取消', newer_request_exists: '已有更新的申请', restart_recovery: '正在恢复中断的任务', expired_or_configuration_changed: '申请已过期或配置已变化' };
+  function date(value) { return value ? new Date(value).toLocaleString() : '—'; }
+  Object.assign(reasons, { binding_expired: '等待绑定超过 24 小时', miniapp_not_enabled: '请先在 Telegram 启用 Bot 入群查询能力', guard_bot_required: '请在群设置中将此 Bot 设为 Guard Bot', delivery_unknown: '发送结果不确定，需人工检查', bot_changed: 'Bot 已更换，需人工检查旧消息', retry_deadline: '消息处理超过重试期限' });
+  function reason(value) { return value === 'eligibility_expired' ? '正在重新核验最新资格' : reasons[value] || (String(value || '').indexOf('retry_deadline:') === 0 ? '重试超过 24 小时，需人工处理' : value || '—'); }
+  AdminX.registerModulePage('usdfan-enhance', {
+    init: function () {
+      var root = document.getElementById('usdfan-tg-admin');
+      if (!root) return;
+      var form = root.querySelector('form');
+      var page = this;
+      var offset = 0;
+      var hasMore = false;
+      var controller = new AbortController();
+      var busy = false;
+      function message(text, level) { var node = root.querySelector('#usdfan-tg-message'); node.textContent = text; node.dataset.level = level || ''; }
+      function local(data, fill) {
+        if (!data) return;
+        if (fill) Object.keys(data.settings || {}).forEach(function (key) { if (form.elements[key]) form.elements[key].value = data.settings[key]; });
+        root.querySelector('#usdfan-tg-native').textContent = '原生 Bot：' + (data.bot_username ? '@' + data.bot_username : '尚未设置用户名') + '；Token ' + (data.bot_configured ? '已配置' : '尚未配置') + '；' + (data.paired ? '已保存配对密钥' : '尚未配对');
+        root.querySelector('#usdfan-tg-sync').textContent = data.synced ? '当前配置已同步到 Cloudflare。' : '当前配置尚未同步。' + (data.sync_error && data.sync_error !== 'pending_sync' ? ' ' + data.sync_error : '');
+      }
+      function status(data) {
+        if (!data || data.items || (data.owned === undefined && data.mode === undefined)) return;
+        var node = root.querySelector('#usdfan-tg-status'); node.replaceChildren();
+        var dl = document.createElement('dl');
+        var fields = data.owned !== undefined ? { '回调已注册': data.configured ? '是' : '否', '由本模块管理': data.owned ? '是' : '否', '其他回调冲突': data.foreign ? '是' : '否', '待投递事件': data.pending_update_count || 0, '投递错误': data.delivery_error ? '存在，请检查部署和密钥' : '无' } : { '云端模式': ({ off: '关闭', observe: '仅记录', auto: '自动审核' })[data.mode] || '未配置', '目标群': (data.chat_title || '') + ' ' + (data.chat_id || ''), 'Bot': data.bot_username ? '@' + data.bot_username : '未配置', '下次处理': date(data.next_alarm_at), '运行提示': reason(data.alert), '记录统计': Object.keys(data.counts || {}).map(function (key) { return (states[key] || key) + ' ' + data.counts[key]; }).join('，') || '暂无记录' };
+        Object.keys(fields).forEach(function (key) { var dt = document.createElement('dt'); dt.textContent = key; var dd = document.createElement('dd'); dd.textContent = fields[key]; dl.append(dt, dd); }); node.append(dl);
+        if (data.mode !== undefined) {
+          var extra = { '入群流程': data.join_flow === 'miniapp' ? 'Mini App 审核页' : '普通申请', 'Bot 支持入群查询': data.miniapp_supported ? '是' : '尚未启用', '群 Guard Bot 已配置': data.guard_configured ? '是' : '尚未配置', '审核页地址': data.miniapp_url || '—', '欢迎消息待删除': data.welcome_counts && data.welcome_counts.delete || 0, '欢迎消息需人工检查': data.welcome_counts && data.welcome_counts.manual || 0 };
+          Object.keys(extra).forEach(function (key) { var dt = document.createElement('dt'); dt.textContent = key; var dd = document.createElement('dd'); dd.textContent = extra[key]; dl.append(dt, dd); });
+        }
+      }
+      function events(data) {
+        var tbody = root.querySelector('#usdfan-tg-events'); tbody.replaceChildren(); hasMore = data.has_more;
+        (data.items || []).forEach(function (item) {
+          var tr = document.createElement('tr');
+          [date(item.request_date * 1000), item.user_id, states[item.status] || item.status, reason(item.reason), item.attempts].forEach(function (value) { var td = document.createElement('td'); td.textContent = value; tr.append(td); });
+          var welcome = document.createElement('td'); welcome.textContent = ({ pending: '待发送', sending: '发送中', delete: '已发送，待删除', done: item.welcome_reason === 'paused' ? '已取消' : '已删除', manual: '需人工检查' })[item.welcome_state] || '—'; if (item.welcome_reason) welcome.textContent += '：' + reason(item.welcome_reason); tr.append(welcome);
+          var td = document.createElement('td');
+          if (['manual', 'retry', 'awaiting_binding'].indexOf(item.status) !== -1) { var button = document.createElement('button'); button.type = 'button'; button.dataset.tgRetry = item.event_key; button.textContent = '重新核验并处理'; td.append(button); }
+          tr.append(td); tbody.append(tr);
+        });
+        if (!tbody.children.length) { var tr = document.createElement('tr'); var td = document.createElement('td'); td.colSpan = 7; td.textContent = '暂无记录'; tr.append(td); tbody.append(tr); }
+        root.querySelector('#usdfan-tg-page').textContent = String(offset / 30 + 1);
+      }
+      async function action(name, params) {
+        if (busy) return;
+        busy = true; root.querySelectorAll('button').forEach(function (b) { b.disabled = true; });
+        try {
+          var response = await LS.request('/admin/api/Module/Action', Object.assign({ module: 'usdfan-enhance', action: 'telegram_admin_' + name }, params || {}), { api_type: 'full', timeout: 60000, signal: controller.signal });
+          if (!root.isConnected) return;
+          if (response.code !== 1) throw new Error(response.msg || '操作失败');
+          var data = response.data || {};
+          local(data.local, name === 'save' || name === 'webhook_remove');
+          if (data.cloud && data.cloud.items) events(data.cloud); else status(data.cloud);
+          form.elements.pairing_secret.value = '';
+          message(name === 'save' && data.synchronized === false ? '设置已保存，但尚未同步。请检查云端部署后重新同步。' : '操作完成。', name === 'save' && data.synchronized === false ? 'error' : 'success');
+        } catch (error) {
+          if (!controller.signal.aborted && root.isConnected) {
+            message(error.message || error.msg || '请求失败', 'error');
+            if (['save', 'sync', 'webhook_remove'].indexOf(name) !== -1) root.querySelector('#usdfan-tg-sync').textContent = '尚未确认云端状态，请检查后重新同步。';
+          }
+        }
+        finally { busy = false; if (root.isConnected) root.querySelectorAll('button').forEach(function (b) { b.disabled = false; }); }
+      }
+      function click(event) {
+        var button = event.target.closest('button'); if (!button || !root.contains(button)) return;
+        if (button.dataset.tgRetry) { action('retry', { event_key: button.dataset.tgRetry }); return; }
+        if (button.dataset.tgPage) { if (button.dataset.tgPage === 'next' && hasMore) offset += 30; else if (button.dataset.tgPage === 'previous' && offset > 0) offset -= 30; else return; action('events', { offset: String(offset), status: root.querySelector('#usdfan-tg-filter').value }); return; }
+        var name = button.dataset.tgAction;
+        if (name === 'events') { offset = 0; action(name, { offset: '0', status: root.querySelector('#usdfan-tg-filter').value }); } else if (name) action(name);
+      }
+      function submit(event) {
+        event.preventDefault();
+        var config = {}; ['mode', 'group', 'worker_url', 'instruction', 'bind_url', 'join_flow', 'welcome_template'].forEach(function (key) { config[key] = form.elements[key].value; });
+        action('save', { config: JSON.stringify(config), pairing_secret: form.elements.pairing_secret.value });
+      }
+      root.addEventListener('click', click); form.addEventListener('submit', submit);
+      local(AdminX.currentPageData || {}, true);
+      page.cleanup = function () { controller.abort(); root.removeEventListener('click', click); form.removeEventListener('submit', submit); };
+    },
+    reset: function () { if (this.cleanup) this.cleanup(); this.cleanup = null; }
+  });
+})();
