@@ -19,14 +19,15 @@ class PackageTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.target = self.root / "target"
-        for folder in ("frontend", "backend", "cloudflare"):
+        for folder in ("frontend", "backend", "catalog", "cloudflare"):
             (self.root / folder).mkdir()
         self.manifest = {
             "module": {"id": "usdfan-enhance", "version": "9.8.7"},
-            "catalog": {"module-type": "gadget", "platform": "pc"},
+            "catalog": {"module-type": "gadget", "platform": "pc", "author-uri": "https://github.com/usdfan/usd-wallet"},
             "runtime": {"component": "backend/module.wasm"},
         }
         (self.root / "manifest.json").write_text(json.dumps(self.manifest))
+        (self.root / "catalog/update.json").write_text('{"repo": "usdfan/usd-wallet"}\n')
         (self.root / "module.toml").write_text('module-id = "usdfan-enhance"\n')
         (self.root / "frontend/settings.adminx.json").write_text('{"fields": []}\n')
         (self.root / "frontend/module.js").write_text("window.walletTest = true;\n")
@@ -59,6 +60,7 @@ class PackageTests(unittest.TestCase):
         with tarfile.open(fileobj=io.BytesIO(build.zstd_bytes(output.read_bytes()[52:], decompress=True))) as archive:
             self.assertEqual(archive.getnames(), build.MEMBERS)
             self.assertEqual(json.load(archive.extractfile("manifest.json")), self.manifest)
+            self.assertEqual(json.load(archive.extractfile("catalog/update.json")), {"repo": "usdfan/usd-wallet"})
             self.assertEqual(archive.extractfile("backend/module.wasm").read(), self.compiled)
             for name in ("module.js", "module.css", "settings.adminx.json", "admin.html", "admin.js", "admin.css"):
                 self.assertEqual(archive.extractfile(f"frontend/{name}").read(), (self.root / "frontend" / name).read_bytes())

@@ -65,7 +65,7 @@ USD.FAN 社区的 LightSNS 增强模块：按权限为电脑端 SNS 菜单添加
 - `src/`、`wit/`：Rust/WASI P2 组件，签名资格接口、Telegram 后台管理、导航权限追加与双端钱包钩子。
 - `cloudflare/`：Worker、SQLite Durable Object、Alarm、签名与加密、流程测试和部署配置。
 - `frontend/`：原生模块设置表、双端钱包脚本和样式。
-- `manifest.json`、`module.toml`、`Cargo.toml`：模块 ID、版本与构建配置。
+- `manifest.json`、`catalog/update.json`、`module.toml`、`Cargo.toml`：模块 ID、GitHub 在线更新元数据、版本与构建配置。
 - `build.py`、`tests/`：LSMOD3 打包、内容一致性与完整性测试。
 - `backend/module.wasm`、`dist/`：当前编译组件及安装产物。
 
@@ -87,7 +87,7 @@ python3 build.py --require-built
 
 构建脚本从 `target/wasm32-wasip2/release/usdfan_enhance.wasm` 读取新组件，支持 `CARGO_TARGET_DIR`，更新 `backend/module.wasm` 并生成 LightSNS 安装包和独立 Worker ZIP。正式发布必须传 `--require-built`，避免复用旧组件。包内包含设置表和清单，校验压缩信封、文件内容与组件格式。
 
-GitHub 仓库继续使用 [usdfan/usd-wallet](https://github.com/usdfan/usd-wallet)。现有 Actions 在 main、PR、手动运行时测试并打包，推送匹配版本的 `v1.4.0` 标签时创建 Release；本次改名不修改远程仓库地址。发布前同步更新 manifest、Cargo.toml、Cargo.lock 与文档版本。源码和构建产物完成不代表已推送或创建 Release。
+GitHub 仓库继续使用 [usdfan/usd-wallet](https://github.com/usdfan/usd-wallet)，已内置 `catalog/update.json` 与 `catalog.author-uri` 对接 [plugin-updater](https://github.com/usdfan/plugin-updater) 在线检测与一键热更新。Actions 在 PR、手动运行时执行全量测试与打包；合并或推送到 `main` 分支（或推送匹配版本的 `vX.Y.Z` 标签）时自动创建/更新对应 GitHub Release 并上传 `usdfan-enhance-<version>.lsmod`。发布新版本前同步更新 `manifest.json`、`Cargo.toml`、`Cargo.lock`、`cloudflare/package.json` 与文档版本。
 
 测试覆盖菜单保留、按钮顺序、权限委托、默认认证范围、异常时跳过、文本与链接处理，以及原有双端钱包的渠道过滤和地址校验。线上验收另见 `deployment/1.4.0.md`（原 1.2.0 导航和钱包清单保留在 `deployment/1.2.0.md`），不提交真实提现。
 

@@ -9,6 +9,7 @@
     "module-type": "gadget",
     "platform": "pc",
     "author": "USD.FAN",
+    "author-uri": "https://github.com/usdfan/usd-wallet",
     "admin-page": {
       "title": "Telegram 群审核",
       "icon": "remix-icon ri-telegram-2-line"
