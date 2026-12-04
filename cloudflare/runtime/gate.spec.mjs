@@ -1,6 +1,6 @@
 import { env, exports } from 'cloudflare:workers';
 import { reset, runInDurableObject, runDurableObjectAlarm, evictDurableObject } from 'cloudflare:test';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { seal, sign, verify } from '../src/protocol.mjs';
 
 const SECRET = 'ab'.repeat(32);
@@ -26,7 +26,18 @@ function application(updateId = 100) {
     body: JSON.stringify({ update_id: updateId, chat_join_request: { chat: { id: -100123 }, from: { id: 1 }, user_chat_id: 1001, date: Math.floor(Date.now() / 1000) } }),
   });
 }
-afterEach(async () => { vi.restoreAllMocks(); await reset(); });
+// Shift JS Date.now() +60s ahead of workerd's wall-clock alarm scheduler so immediate
+// setAlarm(this.now()) calls do not auto-fire in the background before runDurableObjectAlarm().
+beforeEach(() => {
+  const ahead = Date.now() + 60000;
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(ahead);
+});
+afterEach(async () => {
+  await reset();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
 
 it('Mini App static page is public while forged identity requests cannot inspect applicants', async () => {
   const page = await exports.default.fetch(new Request('https://gate.example/join'));
