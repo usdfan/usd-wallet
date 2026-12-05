@@ -98,16 +98,16 @@ def package(require_built: bool = False) -> Path:
     output.parent.mkdir(exist_ok=True)
     output.write_bytes(envelope + compressed)
     verify(output)
-    worker = package_worker(manifest["module"]["version"])
     digest = hashlib.sha256(output.read_bytes()).hexdigest()
-    sums = "".join(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n" for path in (output, worker))
-    (output.parent / "SHA256SUMS").write_text(sums, encoding="utf-8")
+    (output.parent / "SHA256SUMS").write_text(f"{digest}  {output.name}\n", encoding="utf-8")
     print(f"{output.name}: {output.stat().st_size} bytes; SHA-256 {digest}")
     return output
 
 
-def package_worker(version: str) -> Path:
+def package_worker() -> Path:
+    version = json.loads((ROOT / "cloudflare/package.json").read_text(encoding="utf-8"))["version"]
     output = ROOT / "dist" / f"usdfan-telegram-worker-{version}.zip"
+    output.parent.mkdir(exist_ok=True)
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
         for name in WORKER_MEMBERS:
             info = zipfile.ZipInfo(f"usdfan-telegram/{name}", date_time=(2026, 10, 27, 0, 0, 0))
@@ -146,6 +146,12 @@ def verify(path: Path) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--require-built", action="store_true", help="Require compiled output; never reuse backend/module.wasm")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--require-built", action="store_true", help="Require compiled output; never reuse backend/module.wasm")
+    mode.add_argument("--worker-only", action="store_true", help="Build the independent Worker ZIP for manual deployment")
     args = parser.parse_args()
-    package(require_built=args.require_built)
+    if args.worker_only:
+        output = package_worker()
+        print(f"{output.name}: SHA-256 {hashlib.sha256(output.read_bytes()).hexdigest()}")
+    else:
+        package(require_built=args.require_built)

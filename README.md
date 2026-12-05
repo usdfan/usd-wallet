@@ -1,16 +1,24 @@
-# USD.FAN 社区增强 · usdfan-enhance 1.4.1
+# USD.FAN 社区增强 · usdfan-enhance 1.5.0
 
 USD.FAN 社区的 LightSNS 增强模块：按权限为电脑端 SNS 菜单添加链接按钮，并保留原 `usd-wallet` 的双端 USD 金额展示和 USDT 提现表单增强。安装、启停和设置只管理一个模块。1.3.0 增加由 Cloudflare Worker 与 SQLite Durable Object 执行的 Telegram 新成员入群审核，论坛负责实时资格查询和后台管理。1.4.0 增加入群 Mini App 审核页及可配置的欢迎语：支持 `{username}`（完整 Telegram 用户名或昵称）和 `{userid}`（Telegram 数字 ID），发送成功后 120 秒安排删除。
 
-## Telegram 群审核
+## Telegram 设置
 
-新入口默认追加在后台左侧菜单最底部，位于「系统工具」整组下面。安装时已经打开的后台页面需完整刷新；也可以在自己的后台地址后追加 `#page=modpage-usdfan-enhance` 直接进入。
+后台侧栏的「Telegram 设置」位于「系统工具」下方。升级后完整刷新后台，也可在后台地址后追加 `#page=modpage-usdfan-enhance` 直接进入。
 
-后台侧栏「Telegram 群审核」提供 Worker 配对、群配置、关闭 / 仅记录 / 自动审核、Webhook 检查、记录与失败重试。Bot Token 和 Username 复用原生主题设置。Cloudflare 可靠保存申请后再查询论坛当前 Telegram 绑定与账号可用性，直接调用 Telegram 批准或拒绝；异常保留并退避重试。无待处理任务时不唤醒，不固定轮询。
+### 内容推送
+
+给站点的原生 Telegram Bot 授予在频道发布消息的权限。在「内容推送」填入 `-100…` 数字频道 ID，打开开关并保存。新站和升级站都默认关闭，推送设置独立于群审核。
+
+新帖进入已发布状态后，论坛在后台发送标题、作者和详情链接。定时发布和审核通过也会触发，编辑和重复事件不会重复发送。付费及其他受限的已发布帖会发提醒，正文留在站内。红包使用「🧧 开红包」按钮。发送失败可在主服务日志按帖子 ID 查看。
+
+### 群审核
+
+「群审核」提供 Worker 配对、群配置、关闭 / 仅记录 / 自动审核、Webhook 检查、记录与失败重试。Bot Token 和 Username 复用原生主题设置。Cloudflare 保存申请后查询论坛当前 Telegram 绑定与账号可用性，调用 Telegram 批准或拒绝。异常请求退避重试。
 
 现有成员继续保留，解绑不清退；退群后重新申请需要重新审核。公开群需启用仅成员发言、新成员审批并限制直接拉人。先测试群、再仅记录，最后开启自动审核。
 
-交付还包括 `dist/usdfan-telegram-worker-1.4.1.zip`；详细部署、密钥配对及运行机制见 [Worker 部署说明](cloudflare/README.md)，上线清单见 [1.4.0 验收](deployment/1.4.0.md)。Cloudflare Free 配额由账户共享，达到限制时会失败，不自动升级付费。
+审核 Worker 独立部署。详细部署、密钥配对及运行机制见 [Worker 部署说明](cloudflare/README.md)，上线清单见 [1.4.0 验收](deployment/1.4.0.md)。Cloudflare Free 配额由账户共享，达到限制时会失败，不自动升级付费。
 
 ## 导航按钮
 
@@ -51,9 +59,9 @@ USD.FAN 社区的 LightSNS 增强模块：按权限为电脑端 SNS 菜单添加
 
 ## 安装与从旧版迁移
 
-安装包：`dist/usdfan-enhance-1.4.1.lsmod`，校验文件：`dist/SHA256SUMS`。安装坐标为 `pc/gadget/usdfan-enhance`，虽然归类在电脑端，钱包增强同时覆盖移动端。
+模块安装包为 `dist/usdfan-enhance-1.5.0.lsmod`，校验文件为 `dist/SHA256SUMS`。安装坐标为 `pc/gadget/usdfan-enhance`，虽然归类在电脑端，钱包增强同时覆盖移动端。
 
-已安装 1.4.0 的站点可在模块更新器中手动绑定 `usdfan/usd-wallet`，然后检测并升级到 1.4.1。安装 1.4.1 后，更新器可通过包内元数据识别仓库。
+已安装 1.4.1 的站点可用模块更新器检测并升级。已安装 1.4.0 的站点可在模块更新器中手动绑定 `usdfan/usd-wallet` 后检测更新。
 
 1. 备份已安装的 `usd-wallet` 文件和启用状态。1.1.0 的模块 ID 为 `usd-wallet`；更早的双包为 `usd-wallet-pc` 和 `usd-wallet-mb`。
 2. 通过 LightSNS 后台上传新包。停用旧模块，再启用 `usdfan-enhance`，通过原生服务管理重启 LightSNS，使新的 WASM 与前端资源生效。
@@ -87,9 +95,9 @@ python3 -m unittest discover -s tests -v
 python3 build.py --require-built
 ```
 
-构建脚本从 `target/wasm32-wasip2/release/usdfan_enhance.wasm` 读取新组件，支持 `CARGO_TARGET_DIR`，更新 `backend/module.wasm` 并生成 LightSNS 安装包和独立 Worker ZIP。正式发布必须传 `--require-built`，避免复用旧组件。包内包含设置表和清单，校验压缩信封、文件内容与组件格式。
+构建脚本从 `target/wasm32-wasip2/release/usdfan_enhance.wasm` 读取新组件，支持 `CARGO_TARGET_DIR`，更新 `backend/module.wasm` 并生成 LightSNS 安装包及其校验文件。正式发布传 `--require-built`，以打包新编译的组件。需要给手动部署打包 Worker 时，单独运行 `python3 build.py --worker-only`，版本取自 Worker 自己的 `cloudflare/package.json`。
 
-GitHub 仓库继续使用 [usdfan/usd-wallet](https://github.com/usdfan/usd-wallet)，已内置 `catalog/update.json` 与 `catalog.author-uri` 对接 [plugin-updater](https://github.com/usdfan/plugin-updater) 在线检测与一键热更新。Actions 在 PR、手动运行时执行全量测试与打包；合并或推送到 `main` 分支（或推送匹配版本的 `vX.Y.Z` 标签）时自动创建对应 GitHub Release 并上传 `usdfan-enhance-<version>.lsmod`。标签和附件在发布后保留原版本，后续版本须升版。发布新版本前同步更新 `manifest.json`、`Cargo.toml`、`Cargo.lock`、`cloudflare/package.json`、`cloudflare/package-lock.json`、`cloudflare/src/protocol.mjs` 与文档版本。
+GitHub Release 提供 `usdfan-enhance-<version>.lsmod` 和 `SHA256SUMS`，供模块更新器在线安装。Actions 在 PR 和手动运行时测试和打包，合入 `main` 或推送对应版本的 `vX.Y.Z` 标签时自动发布。发版前同步更新 `manifest.json`、`Cargo.toml`、`Cargo.lock` 与文档版本。[模块仓库](https://github.com/usdfan/usd-wallet) · [模块更新器](https://github.com/usdfan/plugin-updater)
 
 测试覆盖菜单保留、按钮顺序、权限委托、默认认证范围、异常时跳过、文本与链接处理，以及原有双端钱包的渠道过滤和地址校验。线上验收另见 `deployment/1.4.0.md`（原 1.2.0 导航和钱包清单保留在 `deployment/1.2.0.md`），不提交真实提现。
 

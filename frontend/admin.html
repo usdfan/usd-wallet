@@ -1,6 +1,18 @@
 <div class="usdfan-tg" id="usdfan-tg-admin">
-  <div class="usdfan-tg-heading"><h2>Telegram 群审核</h2><p>新成员申请由 Cloudflare 处理，资格以论坛当前绑定和账号状态为准。现有群成员继续保留。</p></div>
+  <div class="usdfan-tg-heading"><h2>Telegram 设置</h2><p>两个功能共用站点的原生 Telegram Bot。</p></div>
   <div id="usdfan-tg-message" role="status" aria-live="polite"></div>
+  <div class="usdfan-tg-tabs" role="tablist" aria-label="Telegram 功能">
+    <button type="button" role="tab" id="usdfan-tg-review-tab" aria-controls="usdfan-tg-review-panel" aria-selected="true">群审核</button>
+    <button type="button" role="tab" id="usdfan-tg-push-tab" aria-controls="usdfan-tg-push-panel" aria-selected="false" tabindex="-1">内容推送</button>
+  </div>
+  <section id="usdfan-tg-push-panel" role="tabpanel" aria-labelledby="usdfan-tg-push-tab" hidden>
+    <form id="usdfan-tg-push-form" class="usdfan-tg-card">
+      <label class="usdfan-tg-check"><input name="enabled" type="checkbox" role="switch">启用推送</label>
+      <label>频道 ID<input name="channel_id" type="text" placeholder="-100…" maxlength="20" autocomplete="off"><small>填写数字频道 ID，并给 Bot 配置在频道中发布消息的权限。</small></label>
+      <div class="usdfan-tg-actions"><button type="submit" class="adminx-btn adminx-btn-primary">保存推送设置</button></div>
+    </form>
+  </section>
+  <section id="usdfan-tg-review-panel" role="tabpanel" aria-labelledby="usdfan-tg-review-tab">
   <div class="usdfan-tg-card"><h3>审核设置</h3>
     <p id="usdfan-tg-native"></p>
     <form id="usdfan-tg-form">
@@ -23,4 +35,5 @@
     <div class="usdfan-tg-table"><table><thead><tr><th>申请时间</th><th>Telegram ID</th><th>状态</th><th>原因</th><th>尝试次数</th><th>欢迎消息</th><th>操作</th></tr></thead><tbody id="usdfan-tg-events"><tr><td colspan="7">尚未读取</td></tr></tbody></table></div>
     <div class="usdfan-tg-actions"><button type="button" data-tg-page="previous" class="adminx-btn">上一页</button><span id="usdfan-tg-page">1</span><button type="button" data-tg-page="next" class="adminx-btn">下一页</button></div>
   </div>
+  </section>
 </div>
