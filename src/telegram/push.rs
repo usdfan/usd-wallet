@@ -142,7 +142,9 @@ pub(crate) fn published(input: &Value, mut call: impl FnMut(&str, &Value) -> Res
     }
     let cards = call("post.present", &json!({ "post_id": post_id, "user_id": 0 }))?;
     let card = &cards["items"][0];
-    if card["is_private"] == true || card["post_status"].as_str().is_some_and(|status| status != "publish") {
+    // Guest presentation omits the status for restricted boards.
+    let card_status = text(&card["post_status"]);
+    if card["is_private"] == true || (!card_status.is_empty() && card_status != "publish") {
         return Ok(Value::Null);
     }
     let path = text(&post["path"]);
@@ -221,7 +223,7 @@ mod tests {
                     "status": "publish", "power": "pay,login", "kind": "article", "title": "题目 <5 & 6>",
                     "title_text": "题目 <5 & 6>", "path": "/article/opaqueId", "published_at": 500, "content": "不要发布正文"
                 }),
-                card: json!({"post_status":"publish", "has_access":false, "bbs_access":false, "nickname_text":"A & B"}),
+                card: json!({"post_status":"", "has_access":false, "bbs_access":false, "nickname_text":"A & B"}),
                 receipts: BTreeSet::new(),
                 requests: Vec::new(),
                 errors: Vec::new(),
