@@ -1,9 +1,11 @@
-//! Narrow, signed bridge to the Cloudflare bot. No Telegram events or bot jobs run here.
+//! Signed Cloudflare bridge for group review and shared native Bot configuration.
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
 type Call<'a> = dyn FnMut(&str, &Value) -> Result<Value, String> + 'a;
+pub(crate) mod push;
+
 const TOKEN_KEY: &str = "ls_oauth_telegram_bot_token";
 const USERNAME_KEY: &str = "ls_oauth_telegram_bot_username";
 
@@ -89,6 +91,11 @@ fn state(call: &mut Call<'_>) -> Result<Value, String> {
     if s["settings"]["join_flow"]=="miniapp" && s["settings"]["instruction"]=="本群仅接受已绑定 Telegram 的 USD.FAN 用户。请登录论坛，在账号设置中完成 Telegram 绑定，再重新申请入群。" {s["settings"]["instruction"]=defaults()["instruction"].clone();}
     Ok(s)
 }
+fn bot_token(call: &mut Call<'_>) -> Result<String, String> {
+    let value = call("options.get", &json!({"key":TOKEN_KEY,"source":true}))?;
+    Ok(text(&value).trim().to_owned())
+}
+
 fn runtime(s: &Value, call: &mut Call<'_>) -> Result<Value, String> {
     let site = call("site.info", &json!({}))?;
     let forum = origin(text(&site["home_url"]))?;
@@ -98,7 +105,7 @@ fn runtime(s: &Value, call: &mut Call<'_>) -> Result<Value, String> {
         "mode":if s["enabled"].as_i64()==Some(1) {text(&c["mode"])} else {"off"},
         "instruction":c["instruction"],"bind_url":if text(&c["bind_url"]).is_empty(){forum.as_str()}else{text(&c["bind_url"])},
         "join_flow":c["join_flow"],"welcome_template":c["welcome_template"],
-        "bot_token":text(&call("options.get", &json!({"key":TOKEN_KEY,"source":true}))?).trim(),
+        "bot_token":bot_token(call)?,
         "bot_username":text(&call("options.get", &json!({"key":USERNAME_KEY,"source":true}))?).trim().trim_start_matches('@')
     });
     cfg["source_revision"] = json!(digest(&cfg.to_string()));
@@ -210,8 +217,16 @@ pub fn handle(event:&str,input:&Value,mut call:impl FnMut(&str,&Value)->Result<V
         return Ok(json!({"reply":reply}));
     }
     require_admin(input)?;
+    if event == "telegram_admin_push_save" {
+        return push::save(input, &mut call);
+    }
     let mut s=state(&mut call)?;
-    if event=="admin.page" {let cfg=runtime(&s,&mut call)?;return Ok(public_state(&s,&cfg));}
+    if event == "admin.page" {
+        let cfg = runtime(&s, &mut call)?;
+        let mut page = public_state(&s, &cfg);
+        page["push"] = push::settings(&mut call)?.public();
+        return Ok(page);
+    }
     if event=="telegram_admin_save" {
         let raw=input.pointer("/params/config").and_then(Value::as_str).ok_or("缺少设置")?;
         if raw.len()>10000{return Err("设置过大".into());}

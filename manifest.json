@@ -1,9 +1,9 @@
 {
   "module": {
     "id": "usdfan-enhance",
-    "version": "1.4.1",
+    "version": "1.5.0",
     "display-name": "USD.FAN 社区增强",
-    "summary": "提供 Cloudflare Telegram 入群审核管理、权限导航按钮和双端 USD / USDT 钱包增强。"
+    "summary": "提供 Telegram 频道推送和入群审核、权限导航按钮，以及双端 USD / USDT 钱包增强。"
   },
   "catalog": {
     "module-type": "gadget",
@@ -11,7 +11,7 @@
     "author": "USD.FAN",
     "author-uri": "https://github.com/usdfan/usd-wallet",
     "admin-page": {
-      "title": "Telegram 群审核",
+      "title": "Telegram 设置",
       "icon": "remix-icon ri-telegram-2-line"
     },
     "price": {

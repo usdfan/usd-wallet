@@ -62,7 +62,6 @@ jobs:
           if manifest.get("catalog", {}).get("author-uri") != "https://github.com/usdfan/usd-wallet":
               raise SystemExit("manifest.json catalog.author-uri must point to https://github.com/usdfan/usd-wallet")
           versions["manifest.json"] = manifest["module"]["version"]
-          versions["cloudflare/package.json"] = json.loads(Path("cloudflare/package.json").read_text())["version"]
           if manifest["module"]["id"] != "usdfan-enhance":
               raise SystemExit("Expected the unified usdfan-enhance module")
           for name in ("Cargo.toml", "Cargo.lock"):
@@ -119,7 +118,7 @@ jobs:
         run: |
           python build.py --require-built
           mkdir -p .build/release
-          cp "dist/usdfan-enhance-$VERSION.lsmod" "dist/usdfan-telegram-worker-$VERSION.zip" dist/SHA256SUMS .build/release/
+          cp "dist/usdfan-enhance-$VERSION.lsmod" dist/SHA256SUMS .build/release/
           cd .build/release
           sha256sum --check SHA256SUMS
 
@@ -195,12 +194,12 @@ jobs:
 
           cat > "$RUNNER_TEMP/usdfan-enhance-release-notes.md" <<'EOF'
           一个 `.lsmod` 同时支持 PC 和移动端，支持通过 `usdfan-pc-gadget-plugin-updater` 在线检测与一键热更新。
-          已安装 1.4.0 的站点可在模块更新器中绑定 `usdfan/usd-wallet`，检测并升级到当前版本。
+          后台「Telegram 设置 → 内容推送」可单独开启新帖提醒，填写数字频道 ID，复用站点的原生 Telegram Bot。
+          群审核在同页单独设置，Cloudflare Worker 由站长按部署说明独立维护。
           从 usd-wallet 1.1.0 升级时，请先停用 usd-wallet，再启用 usdfan-enhance。
           更早的双包版本请先停用 usd-wallet-pc 和 usd-wallet-mb。
           在模块设置中配置电脑端导航按钮及其可见范围，默认按钮列表为空。
           Telegram 群审核由独立的 Cloudflare Worker + SQLite Durable Object 执行。
-          配套 Worker ZIP 包含部署说明；Bot 配置复用原生 Telegram 登录设置。
           支持 Telegram Mini App 入群审核页，未绑定用户可在外部浏览器绑定后返回重查。
           欢迎语支持 {username} 与 {userid}，显示完整用户名，成功发送后 120 秒安排删除。
           先在测试群验收，再开启目标群自动审核。
@@ -218,7 +217,5 @@ jobs:
               --notes-file "$RUNNER_TEMP/usdfan-enhance-release-notes.md" --generate-notes \
               "${extra_args[@]}"
           fi
-          gh release upload "$RELEASE_TAG" \
-            "release/usdfan-enhance-$VERSION.lsmod" \
-            "release/usdfan-telegram-worker-$VERSION.zip" release/SHA256SUMS --clobber
+          gh release upload "$RELEASE_TAG" "release/usdfan-enhance-$VERSION.lsmod" release/SHA256SUMS --clobber
           gh release edit "$RELEASE_TAG" --draft=false

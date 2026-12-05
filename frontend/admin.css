@@ -8,3 +8,8 @@
 .usdfan-tg button:disabled{opacity:.55;cursor:wait}.usdfan-tg [data-level="error"]{color:#b42318}.usdfan-tg [data-level="success"]{color:#067647}
 .usdfan-tg-table{overflow:auto}.usdfan-tg table{width:100%;border-collapse:collapse;margin-top:12px}.usdfan-tg th,.usdfan-tg td{text-align:left;padding:10px;border-bottom:1px solid var(--adminx-border,#e5e9f0);white-space:nowrap}
 .usdfan-tg dl{display:grid;grid-template-columns:130px 1fr;gap:8px}.usdfan-tg dt{color:var(--adminx-text-secondary,#637087)}.usdfan-tg dd{margin:0;overflow-wrap:anywhere}
+.usdfan-tg-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}
+.usdfan-tg-tabs [aria-selected="true"]{border-color:currentColor;font-weight:700}
+.usdfan-tg [role="tabpanel"][hidden]{display:none}
+.usdfan-tg .usdfan-tg-check{display:flex;align-items:center;gap:10px}
+.usdfan-tg .usdfan-tg-check input{width:auto;margin:0}

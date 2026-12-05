@@ -38,6 +38,7 @@ class PackageTests(unittest.TestCase):
             path = self.root / "cloudflare" / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(f"worker fixture: {name}\n")
+        (self.root / "cloudflare/package.json").write_text('{"version": "2.3.4"}\n')
         self.prebuilt = b"\0asm\x0d\0\x01\0"
         self.compiled = self.prebuilt + b"\0\x02\x01x"  # A component with a custom section.
         (self.root / "backend/module.wasm").write_bytes(self.prebuilt)
@@ -65,15 +66,13 @@ class PackageTests(unittest.TestCase):
             for name in ("module.js", "module.css", "settings.adminx.json", "admin.html", "admin.js", "admin.css"):
                 self.assertEqual(archive.extractfile(f"frontend/{name}").read(), (self.root / "frontend" / name).read_bytes())
         digest = hashlib.sha256(output.read_bytes()).hexdigest()
-        worker = output.parent / "usdfan-telegram-worker-9.8.7.zip"
-        build.verify_worker(worker)
-        worker_digest = hashlib.sha256(worker.read_bytes()).hexdigest()
-        self.assertEqual((output.parent / "SHA256SUMS").read_text(), f"{digest}  {output.name}\n{worker_digest}  {worker.name}\n")
+        self.assertEqual((output.parent / "SHA256SUMS").read_text(), f"{digest}  {output.name}\n")
+        self.assertEqual(list(output.parent.glob("*.zip")), [])
 
     def test_worker_bundle_is_allowlisted_and_rejects_stale_source(self):
         (self.root / "cloudflare/.dev.vars").write_text("SECRET=not-for-release\n")
-        build.package()
-        worker = self.root / "dist/usdfan-telegram-worker-9.8.7.zip"
+        worker = build.package_worker()
+        self.assertEqual(worker.name, "usdfan-telegram-worker-2.3.4.zip")
         import zipfile
         with zipfile.ZipFile(worker) as archive:
             self.assertFalse(any(".dev.vars" in name for name in archive.namelist()))

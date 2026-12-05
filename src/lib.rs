@@ -9,7 +9,8 @@ mod telegram;
 
 struct Module;
 
-const HOOKS: [&str; 7] = [
+const HOOKS: [&str; 8] = [
+    "post.published",
     "api.pc.sns.index",
     "api.pc.wallet.init",
     "api.mb.wallet.init",
@@ -242,6 +243,7 @@ fn dispatch(event: &str, input: &Value) -> Result<Value, String> {
     match event {
         "install" | "update" | "enable" => {
             telegram::initialize(&mut host_call, true)?;
+            telegram::push::initialize(&mut host_call)?;
             register()
         },
         "disable" | "uninstall" => {
@@ -249,6 +251,7 @@ fn dispatch(event: &str, input: &Value) -> Result<Value, String> {
             unregister()
         },
         "admin.page" => telegram::handle(event, input, host_call),
+        "post.published" => telegram::push::published(input, host_call),
         action if action.starts_with("telegram_") => telegram::handle(action, input, host_call),
         "slot.html" => {
             let mut output = Map::new();

@@ -9,13 +9,37 @@
     init: function () {
       var root = document.getElementById('usdfan-tg-admin');
       if (!root) return;
-      var form = root.querySelector('form');
+      var form = root.querySelector('#usdfan-tg-form');
+      var pushForm = root.querySelector('#usdfan-tg-push-form');
+      var tabs = Array.from(root.querySelectorAll('[role="tab"]'));
       var page = this;
       var offset = 0;
       var hasMore = false;
       var controller = new AbortController();
       var busy = false;
+      function selectTab(tab) {
+        tabs.forEach(function (item) {
+          var selected = item === tab;
+          item.setAttribute('aria-selected', String(selected));
+          item.tabIndex = selected ? 0 : -1;
+          document.getElementById(item.getAttribute('aria-controls')).hidden = !selected;
+        });
+      }
+      function tabKey(event) {
+        var index = tabs.indexOf(event.target);
+        if (index < 0) return;
+        var next = { ArrowLeft: (index + tabs.length - 1) % tabs.length, ArrowRight: (index + 1) % tabs.length, Home: 0, End: tabs.length - 1 }[event.key];
+        if (next === undefined) return;
+        event.preventDefault();
+        selectTab(tabs[next]);
+        tabs[next].focus();
+      }
       function message(text, level) { var node = root.querySelector('#usdfan-tg-message'); node.textContent = text; node.dataset.level = level || ''; }
+      function push(data) {
+        if (!data) return;
+        pushForm.elements.enabled.checked = data.enabled === true;
+        pushForm.elements.channel_id.value = data.channel_id || '';
+      }
       function local(data, fill) {
         if (!data) return;
         if (fill) Object.keys(data.settings || {}).forEach(function (key) { if (form.elements[key]) form.elements[key].value = data.settings[key]; });
@@ -54,6 +78,11 @@
           if (!root.isConnected) return;
           if (response.code !== 1) throw new Error(response.msg || '操作失败');
           var data = response.data || {};
+          if (name === 'push_save') {
+            push(data.push);
+            message('推送设置已保存。', 'success');
+            return;
+          }
           local(data.local, name === 'save' || name === 'webhook_remove');
           if (data.cloud && data.cloud.items) events(data.cloud); else status(data.cloud);
           form.elements.pairing_secret.value = '';
@@ -68,6 +97,7 @@
       }
       function click(event) {
         var button = event.target.closest('button'); if (!button || !root.contains(button)) return;
+        if (tabs.includes(button)) { selectTab(button); return; }
         if (button.dataset.tgRetry) { action('retry', { event_key: button.dataset.tgRetry }); return; }
         if (button.dataset.tgPage) { if (button.dataset.tgPage === 'next' && hasMore) offset += 30; else if (button.dataset.tgPage === 'previous' && offset > 0) offset -= 30; else return; action('events', { offset: String(offset), status: root.querySelector('#usdfan-tg-filter').value }); return; }
         var name = button.dataset.tgAction;
@@ -78,9 +108,24 @@
         var config = {}; ['mode', 'group', 'worker_url', 'instruction', 'bind_url', 'join_flow', 'welcome_template'].forEach(function (key) { config[key] = form.elements[key].value; });
         action('save', { config: JSON.stringify(config), pairing_secret: form.elements.pairing_secret.value });
       }
-      root.addEventListener('click', click); form.addEventListener('submit', submit);
-      local(AdminX.currentPageData || {}, true);
-      page.cleanup = function () { controller.abort(); root.removeEventListener('click', click); form.removeEventListener('submit', submit); };
+      function submitPush(event) {
+        event.preventDefault();
+        action('push_save', { config: JSON.stringify({ enabled: pushForm.elements.enabled.checked, channel_id: pushForm.elements.channel_id.value }) });
+      }
+      root.addEventListener('click', click);
+      root.addEventListener('keydown', tabKey);
+      form.addEventListener('submit', submit);
+      pushForm.addEventListener('submit', submitPush);
+      var initial = AdminX.currentPageData || {};
+      local(initial, true);
+      push(initial.push);
+      page.cleanup = function () {
+        controller.abort();
+        root.removeEventListener('click', click);
+        root.removeEventListener('keydown', tabKey);
+        form.removeEventListener('submit', submit);
+        pushForm.removeEventListener('submit', submitPush);
+      };
     },
     reset: function () { if (this.cleanup) this.cleanup(); this.cleanup = null; }
   });
