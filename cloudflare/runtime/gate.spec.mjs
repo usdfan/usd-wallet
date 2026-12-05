@@ -1,6 +1,6 @@
 import { env, exports } from 'cloudflare:workers';
 import { reset, runInDurableObject, runDurableObjectAlarm, evictDurableObject } from 'cloudflare:test';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { seal, sign, verify } from '../src/protocol.mjs';
 
 const SECRET = 'ab'.repeat(32);
@@ -26,15 +26,31 @@ function application(updateId = 100) {
     body: JSON.stringify({ update_id: updateId, chat_join_request: { chat: { id: -100123 }, from: { id: 1 }, user_chat_id: 1001, date: Math.floor(Date.now() / 1000) } }),
   });
 }
-afterEach(async () => { vi.restoreAllMocks(); await reset(); });
+// Always drain Durable Object response streams so workerd releases the DO IoContext before eviction/reset.
+async function send(req) {
+  const res = await exports.default.fetch(req);
+  await res.arrayBuffer();
+  return res.status;
+}
+// Shift JS Date.now() +60s ahead of workerd's wall-clock alarm scheduler so immediate
+// setAlarm(this.now()) calls do not auto-fire in the background before runDurableObjectAlarm().
+beforeEach(() => {
+  const ahead = Date.now() + 60000;
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(ahead);
+});
+afterEach(async () => {
+  await reset();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
 
 it('Mini App static page is public while forged identity requests cannot inspect applicants', async () => {
   const page = await exports.default.fetch(new Request('https://gate.example/join'));
   expect(page.status).toBe(200);
   expect(await page.text()).toContain('已绑定用户无需登录论坛');
   await seed();
-  const forged = await exports.default.fetch(new Request('https://gate.example/join/check', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ init_data: 'user=%7B%22id%22%3A1%7D&hash=' + '00'.repeat(32) }) }));
-  expect(forged.status).toBe(401);
+  expect(await send(new Request('https://gate.example/join/check', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ init_data: 'user=%7B%22id%22%3A1%7D&hash=' + '00'.repeat(32) }) }))).toBe(401);
 });
 
 it('welcome deletion uses a durable Alarm and survives pause plus eviction', async () => {
@@ -67,12 +83,12 @@ it('real Durable Object authenticates and persists control replay protection', a
   const payload = await verify(SECRET, 'cloud_response', (await first.json()).reply, { action: 'probe', nonce: e.nonce });
   expect(payload.data.service).toBe('usdfan-telegram');
   await evictDurableObject(stub());
-  expect((await exports.default.fetch(request())).status).toBe(409);
+  expect(await send(request())).toBe(409);
 });
 
 it('real storage keeps the encrypted event/config and an Alarm across eviction', async () => {
   await seed();
-  expect((await exports.default.fetch(application())).status).toBe(200);
+  expect(await send(application())).toBe(200);
   await runInDurableObject(stub(), async (instance, state) => {
     expect(instance.getEvent('42:100').status).toBe('queued');
     expect(await state.storage.getAlarm()).not.toBeNull();
@@ -92,7 +108,7 @@ it('real Alarm defers offline-forum requests and never turns a transport error i
   await runInDurableObject(stub(), instance => {
     instance.net = async () => { throw new Error('forum offline'); };
   });
-  expect((await exports.default.fetch(application())).status).toBe(200);
+  expect(await send(application())).toBe(200);
   expect(await runDurableObjectAlarm(stub())).toBe(true);
   await runInDurableObject(stub(), async (instance, state) => {
     const event = instance.getEvent('42:100');
@@ -104,7 +120,7 @@ it('real Alarm defers offline-forum requests and never turns a transport error i
 
 it('an expired manual backlog survives eviction and is dismissed without history or counters', async () => {
   await seed();
-  expect((await exports.default.fetch(application())).status).toBe(200);
+  expect(await send(application())).toBe(200);
   await runInDurableObject(stub(), async (instance, state) => {
     instance.sql.exec("UPDATE events SET status='manual',reason='binding_expired',request_date=?,deadline_at=? WHERE event_key='42:100'", Math.floor(Date.now() / 1000) - 86401, Date.now() + 86400000);
     await state.storage.deleteAlarm();
@@ -145,10 +161,10 @@ it('real Alarm confirms only one approval for a repeated update', async () => {
       throw new Error('unexpected request');
     };
   });
-  expect((await exports.default.fetch(application())).status).toBe(200);
-  expect((await exports.default.fetch(application())).status).toBe(200);
+  expect(await send(application())).toBe(200);
+  expect(await send(application())).toBe(200);
   expect(await runDurableObjectAlarm(stub())).toBe(true);
-  expect((await exports.default.fetch(application())).status).toBe(200);
+  expect(await send(application())).toBe(200);
   await runInDurableObject(stub(), async (instance, state) => {
     expect(instance.getEvent('42:100').status).toBe('approved');
     expect(await state.storage.getAlarm()).toBeNull();

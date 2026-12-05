@@ -18,6 +18,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 MEMBERS = sorted([
     "backend",
+    "catalog",
+    "catalog/update.json",
     "frontend",
     "manifest.json",
     "module.toml",
@@ -76,7 +78,7 @@ def package(require_built: bool = False) -> Path:
     tar_buffer = io.BytesIO()
     with tarfile.open(fileobj=tar_buffer, mode="w", format=tarfile.USTAR_FORMAT) as archive:
         for name in MEMBERS:
-            if name in ("backend", "frontend"):
+            if name in ("backend", "catalog", "frontend"):
                 info = tarfile.TarInfo(name)
                 info.type = tarfile.DIRTYPE
                 info.mode = 0o755
@@ -134,8 +136,10 @@ def verify(path: Path) -> None:
     with tarfile.open(fileobj=io.BytesIO(tar_data), mode="r:") as archive:
         assert archive.getnames() == MEMBERS
         for name in MEMBERS:
-            if name not in ("backend", "frontend"):
+            if name not in ("backend", "catalog", "frontend"):
                 assert archive.extractfile(name).read() == (ROOT / name).read_bytes(), f"Stale packaged file: {name}"
+        update_meta = json.loads(archive.extractfile("catalog/update.json").read().decode("utf-8"))
+        assert update_meta.get("repo") == "usdfan/usd-wallet", "catalog/update.json must declare usdfan/usd-wallet"
         wasm = archive.extractfile("backend/module.wasm").read()
         assert wasm[:8] == b"\0asm\x0d\0\x01\0", "WASI P2 component expected"
 
