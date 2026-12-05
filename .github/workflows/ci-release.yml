@@ -13,7 +13,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref_type != 'tag' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -137,6 +137,9 @@ jobs:
     name: Publish GitHub Release
     needs: build
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    concurrency:
+      group: release-${{ needs.build.outputs.version }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -155,7 +158,7 @@ jobs:
           test -s "usdfan-enhance-$VERSION.lsmod"
           sha256sum --check SHA256SUMS
 
-      - name: Create or update release and upload assets
+      - name: Publish the verified release once
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -169,16 +172,30 @@ jobs:
           else
             RELEASE_TAG="v$VERSION"
           fi
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" \
-              "release/usdfan-enhance-$VERSION.lsmod" \
-              "release/usdfan-telegram-worker-$VERSION.zip" \
-              release/SHA256SUMS \
-              --clobber
+          is_draft=""
+          if is_draft=$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft 2>/dev/null) && [[ "$is_draft" == "false" ]]; then
+            echo "$RELEASE_TAG is already published. Bump the version to publish new changes."
             exit 0
           fi
+
+          tag_ref="refs/tags/$RELEASE_TAG"
+          tag_refs=$(git ls-remote "$GITHUB_SERVER_URL/$GH_REPO.git" "$tag_ref" "$tag_ref^{}")
+          tag_sha=$(awk -v ref="$tag_ref" '$2 == ref { print $1 }' <<< "$tag_refs")
+          tag_commit=$(awk -v ref="$tag_ref^{}" '$2 == ref { print $1 }' <<< "$tag_refs")
+          if [[ -z "$tag_sha" ]]; then
+            if [[ "$REF_TYPE" == "tag" || "$is_draft" == "true" ]]; then
+              echo "::error::Missing tag $RELEASE_TAG"
+              exit 1
+            fi
+            gh api --method POST "repos/$GH_REPO/git/refs" -f ref="$tag_ref" -f sha="$TARGET_SHA" >/dev/null
+          elif [[ "$TARGET_SHA" != "$tag_sha" && "$TARGET_SHA" != "$tag_commit" ]]; then
+            echo "$RELEASE_TAG points to another commit. Bump the version to publish new changes."
+            exit 0
+          fi
+
           cat > "$RUNNER_TEMP/usdfan-enhance-release-notes.md" <<'EOF'
           一个 `.lsmod` 同时支持 PC 和移动端，支持通过 `usdfan-pc-gadget-plugin-updater` 在线检测与一键热更新。
+          已安装 1.4.0 的站点可在模块更新器中绑定 `usdfan/usd-wallet`，检测并升级到当前版本。
           从 usd-wallet 1.1.0 升级时，请先停用 usd-wallet，再启用 usdfan-enhance。
           更早的双包版本请先停用 usd-wallet-pc 和 usd-wallet-mb。
           在模块设置中配置电脑端导航按钮及其可见范围，默认按钮列表为空。
@@ -193,15 +210,15 @@ jobs:
           自动构建通过不代表已完成 LightSNS 双端加载、真实提现与退款验收；上线前请按 README 验证。
           EOF
           extra_args=()
-          if [[ "$REF_TYPE" == "tag" ]]; then
-            extra_args+=(--verify-tag)
-          else
-            extra_args+=(--target "$TARGET_SHA")
-          fi
           if [[ "$RELEASE_TAG" == *-* ]]; then
             extra_args+=(--prerelease --latest=false)
           fi
-          gh release create "$RELEASE_TAG" "release/usdfan-enhance-$VERSION.lsmod" "release/usdfan-telegram-worker-$VERSION.zip" release/SHA256SUMS \
-            --title "USD.FAN Enhance $RELEASE_TAG" \
-            --notes-file "$RUNNER_TEMP/usdfan-enhance-release-notes.md" --generate-notes \
-            "${extra_args[@]}"
+          if [[ "$is_draft" != "true" ]]; then
+            gh release create "$RELEASE_TAG" --draft --verify-tag --title "USD.FAN Enhance $RELEASE_TAG" \
+              --notes-file "$RUNNER_TEMP/usdfan-enhance-release-notes.md" --generate-notes \
+              "${extra_args[@]}"
+          fi
+          gh release upload "$RELEASE_TAG" \
+            "release/usdfan-enhance-$VERSION.lsmod" \
+            "release/usdfan-telegram-worker-$VERSION.zip" release/SHA256SUMS --clobber
+          gh release edit "$RELEASE_TAG" --draft=false

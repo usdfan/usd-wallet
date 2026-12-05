@@ -1,5 +1,5 @@
 // Shared wire format. The payload is signed as transmitted, never re-serialized.
-export const VERSION = '1.4.0';
+export const VERSION = '1.4.1';
 export const MODULE_PATH = '/module/pc/gadget/usdfan-enhance/';
 export const MAX_BODY = 65536;
 const encoder = new TextEncoder();
