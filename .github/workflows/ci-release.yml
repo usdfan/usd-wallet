@@ -59,8 +59,10 @@ jobs:
           update_meta = json.loads(Path("catalog/update.json").read_text())
           if update_meta.get("repo") != "usdfan/usd-wallet":
               raise SystemExit(f"Unexpected catalog/update.json repo: {update_meta}")
-          if manifest.get("catalog", {}).get("author-uri") != "https://github.com/usdfan/usd-wallet":
-              raise SystemExit("manifest.json catalog.author-uri must point to https://github.com/usdfan/usd-wallet")
+          if manifest.get("catalog", {}).get("author") != "usd.fan":
+              raise SystemExit("manifest.json catalog.author must be usd.fan")
+          if manifest.get("catalog", {}).get("author-uri") != "https://usd.fan":
+              raise SystemExit("manifest.json catalog.author-uri must point to https://usd.fan")
           versions["manifest.json"] = manifest["module"]["version"]
           if manifest["module"]["id"] != "usdfan-enhance":
               raise SystemExit("Expected the unified usdfan-enhance module")

@@ -23,7 +23,7 @@ class PackageTests(unittest.TestCase):
             (self.root / folder).mkdir()
         self.manifest = {
             "module": {"id": "usdfan-enhance", "version": "9.8.7"},
-            "catalog": {"module-type": "gadget", "platform": "pc", "author-uri": "https://github.com/usdfan/usd-wallet"},
+            "catalog": {"module-type": "gadget", "platform": "pc", "author": "usd.fan", "author-uri": "https://usd.fan"},
             "runtime": {"component": "backend/module.wasm"},
         }
         (self.root / "manifest.json").write_text(json.dumps(self.manifest))
