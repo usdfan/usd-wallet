@@ -12,7 +12,11 @@
       <div class="usdfan-tg-controls">
         <label>TypeSafe Jev API Key<input id="usdfan-route-key" type="password" maxlength="512" autocomplete="new-password" spellcheck="false" disabled><small>留空保留已有密钥。只发送公开帖类型、标题和摘要，以及分版规则和候选板块资料；不上传媒体。可能产生 API 费用。</small></label>
         <span data-key-status role="status"></span>
-        <div class="usdfan-tg-actions"><button id="usdfan-route-save" form="usdfan-route-form" type="submit" class="adminx-btn adminx-btn-primary" disabled>保存分版设置</button></div>
+        <div class="usdfan-tg-actions">
+          <button id="usdfan-route-save" form="usdfan-route-form" type="submit" class="adminx-btn adminx-btn-primary" disabled>保存分版设置</button>
+          <button id="usdfan-route-test" type="button" class="adminx-btn" disabled>测试 Jev</button>
+        </div>
+        <small>测试使用已保存的密钥和固定示例，调用一次 Jev，可能产生费用。不会发布或移动帖子。</small>
       </div>
     </div>
   </section>

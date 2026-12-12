@@ -252,6 +252,17 @@ pub fn admin(event: &str, input: &Value, call: &mut Host<'_>) -> Result<Value, S
         view["fields"] = admin_fields(&view, call);
         return Ok(view);
     }
+    if event == "routing_test" {
+        let key = key_ref(&cfg).map_err(|e| e.message())?;
+        // Exercise the production path without loading, claiming or moving a user's post.
+        let sample = json!({"kind":"words","title":"","excerpt":"我的番茄炒蛋做法是先把鸡蛋炒熟。"});
+        let mut candidates = choices();
+        candidates.insert("board_1".into(), json!({"name":"美食","description":"食谱和烹饪技巧"}));
+        candidates.insert("board_2".into(), json!({"name":"旅行","description":""}));
+        let choice = decision(sample, "菜谱归美食，游记归旅行。", &candidates, key, call)
+            .map_err(|e| e.message())?;
+        return Ok(json!({"revision":revision.to_string(), "matched":choice == Some(1)}));
+    }
     if event != "routing_save" {
         return Err("未知操作".into());
     }
@@ -472,17 +483,69 @@ fn public_post(
     Ok(Some(Post { title, excerpt, changed, source_moderation }))
 }
 
+// The host's error text and provider response may contain secrets or post content.
+// Only fixed descriptions and a validated HTTP status can cross the diagnostic boundary.
+#[derive(Debug)]
+pub enum Failure {
+    Check,
+    MissingKey,
+    Credential,
+    Transport,
+    Timeout,
+    Http(u16),
+    Response,
+    Move,
+}
+
+impl From<String> for Failure {
+    fn from(_: String) -> Self { Self::Check }
+}
+
+impl Failure {
+    pub fn message(&self) -> String {
+        match self {
+            Self::Check => "请检查分版配置、帖子和板块读取权限".into(),
+            Self::MissingKey => "请先保存 Jev 密钥".into(),
+            Self::Credential => "宿主无法使用 Jev 托管凭据，请重新保存密钥".into(),
+            Self::Transport => "宿主未能完成 Jev 请求，请检查出站网络和托管凭据".into(),
+            Self::Timeout => "Jev 请求超时".into(),
+            Self::Http(status) => {
+                let hint = match status {
+                    401 | 403 => "请检查 API Key 和模型访问权限",
+                    402 => "请检查账户额度",
+                    400 | 413 | 415 | 422 => "请检查请求格式及内容长度",
+                    429 => "已触发限流，请稍后再试",
+                    500..=599 => "服务暂不可用，请稍后再试",
+                    _ => "请检查服务状态",
+                };
+                format!("Jev 返回 HTTP {status}，{hint}")
+            }
+            Self::Response => "Jev 响应中没有有效的板块选择或置信度".into(),
+            Self::Move => "Jev 已选定板块，宿主拒绝移帖，请检查作者编辑权限和板块限制".into(),
+        }
+    }
+}
+
+fn key_ref(cfg: &Value) -> Result<&str, Failure> {
+    cfg["key_ref"].as_str().filter(|s| s.starts_with("secret:v1:")).ok_or(Failure::MissingKey)
+}
+
+fn choices() -> Map<String, Value> {
+    let mut candidates = Map::new();
+    candidates.insert(KEEP.into(), json!("保持当前板块：不匹配、话题含糊或无法判断"));
+    candidates
+}
+
 fn decision(
-    p: &Post,
-    kind: &str,
+    state: Value,
     rules: &str,
     candidates: &Map<String, Value>,
     key: &str,
     call: &mut Host<'_>,
-) -> Result<Option<u64>, String> {
+) -> Result<Option<u64>, Failure> {
     let body = json!({
         "model":"jev-latest",
-        "state":{"kind":kind,"title":p.title,"excerpt":p.excerpt},
+        "state":state,
         "questions":{"board":{
             "type":"choice",
             "instructions":{
@@ -494,24 +557,34 @@ fn decision(
     });
     let response = call("http.safe_fetch", &json!({"url":ENDPOINT,"site_key":SITE,"method":"POST","headers":{"Content-Type":"application/json"},
         "secret_refs":{"headers":key},"follow_redirects":false,"timeout_ms":5000,"max_bytes":16384,"body":body.to_string()}))
-        .map_err(|_| "Jev 请求失败")?;
-    if response["status"] != 200 {
-        return Err("Jev 未返回成功状态".into());
+        .map_err(|e| {
+            if e.contains("secret_ref") {
+                Failure::Credential
+            } else if e.contains("超时") || e.contains("timed out") || e.contains("timeout") {
+                Failure::Timeout
+            } else {
+                Failure::Transport
+            }
+        })?;
+    let status = response["status"].as_u64().filter(|n| (100..600).contains(n)).ok_or(Failure::Response)?;
+    if status != 200 {
+        return Err(Failure::Http(status as u16));
     }
     let parsed: Value =
-        serde_json::from_str(response["body"].as_str().unwrap_or("")).map_err(|_| "Jev 响应无效")?;
+        serde_json::from_str(response["body"].as_str().unwrap_or("")).map_err(|_| Failure::Response)?;
     let a = &parsed["answers"]["board"];
-    let choice = a["choice"].as_str().unwrap_or("");
-    if a["type"] != "choice"
-        || !a["confidence"].as_f64().is_some_and(|v| (CONFIDENCE..=1.0).contains(&v))
-        || !candidates.contains_key(choice)
-    {
+    let choice = a["choice"].as_str().ok_or(Failure::Response)?;
+    let confidence = a["confidence"].as_f64().filter(|v| (0.0..=1.0).contains(v)).ok_or(Failure::Response)?;
+    if a["type"] != "choice" || !candidates.contains_key(choice) {
+        return Err(Failure::Response);
+    }
+    if confidence < CONFIDENCE || choice == KEEP {
         return Ok(None);
     }
     Ok(choice.strip_prefix("board_").and_then(|s| s.parse().ok()))
 }
 
-pub fn published(input: &Value, call: &mut Host<'_>) -> Result<(), String> {
+pub fn published(input: &Value, call: &mut Host<'_>) -> Result<(), Failure> {
     let ev = &input["payload"];
     let (Some(id), Some(author), Some(src), Some(kind)) =
         (ev["post_id"].as_u64(), ev["author_id"].as_u64(), ev["bbs_id"].as_u64(), ev["post_type"].as_str())
@@ -540,13 +613,12 @@ pub fn published(input: &Value, call: &mut Host<'_>) -> Result<(), String> {
     if boards.is_empty() || rules.is_empty() {
         return Ok(());
     }
-    let since = cfg["since"].as_i64().filter(|x| *x > 0).ok_or("分版启用时间无效")?;
-    let key = cfg["key_ref"].as_str().filter(|s| s.starts_with("secret:v1:")).ok_or("Jev 凭据尚未配置")?;
+    let since = cfg["since"].as_i64().filter(|x| *x > 0).ok_or(Failure::Check)?;
+    let key = key_ref(&cfg)?;
     let Some(post) = public_post(id, author, src, kind, since, call)? else {
         return Ok(());
     };
-    let mut candidates = Map::new();
-    candidates.insert(KEEP.into(), json!("保持当前板块：不匹配、话题含糊或无法判断"));
+    let mut candidates = choices();
     for &dest in &boards {
         if let Some(b) = board(dest, (dest != src).then_some(kind), call)? {
             if dest == src
@@ -579,7 +651,8 @@ pub fn published(input: &Value, call: &mut Host<'_>) -> Result<(), String> {
     if !still_current(call)? {
         return Ok(());
     }
-    let Some(dest) = decision(&post, kind, rules, &candidates, key, call)? else {
+    let state = json!({"kind":kind,"title":post.title,"excerpt":post.excerpt});
+    let Some(dest) = decision(state, rules, &candidates, key, call)? else {
         return Ok(());
     };
     if dest == src || !boards.contains(&dest) {
@@ -597,6 +670,100 @@ pub fn published(input: &Value, call: &mut Host<'_>) -> Result<(), String> {
         return Ok(());
     }
     call("post.update", &json!({"post_id":id,"actor_id":author,"patch":{"bbs_id":dest}}))
-        .map_err(|_| "宿主拒绝移帖")?;
+        .map_err(|_| Failure::Move)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn answer(choice: &str, confidence: f64) -> Value {
+        let body = json!({"answers":{"board":{"type":"choice","choice":choice,"confidence":confidence}}});
+        json!({"status":200,"body":body.to_string()})
+    }
+
+    #[test]
+    fn only_an_admin_action_can_run_the_fixed_sample() {
+        for input in [json!({"is_admin":true}), json!({"from_admin":true})] {
+            assert!(admin("routing_test", &input, &mut |_, _| panic!("unexpected host call")).is_err());
+        }
+        let input = json!({"is_admin":true,"from_admin":true,"params":{"key":"ignored","post_id":7}});
+        let mut requests = 0;
+        let result = admin("routing_test", &input, &mut |op, args| match op {
+            "db.prefix" => Ok(json!("ls_")),
+            "db.query" => Ok(json!([{"revision":3,"key_ref":"secret:v1:ref","routing_rules":"private"}])),
+            "http.safe_fetch" => {
+                requests += 1;
+                assert_eq!(args["url"], ENDPOINT);
+                assert_eq!(args["site_key"], SITE);
+                assert_eq!(args["secret_refs"]["headers"], "secret:v1:ref");
+                assert_eq!(args["follow_redirects"], false);
+                let body = args["body"].as_str().unwrap();
+                for text in ["private", "ignored", "secret:v1:", "post_id"] {
+                    assert!(!body.contains(text));
+                }
+                Ok(answer("board_1", 0.95))
+            }
+            other => panic!("unexpected operation {other}"),
+        }).unwrap();
+        assert_eq!(requests, 1);
+        assert_eq!(result, json!({"matched":true,"revision":"3"}));
+    }
+
+    #[test]
+    fn invalid_answers_are_distinct_from_deliberate_no_move() {
+        let mut candidates = choices();
+        candidates.insert("board_1".into(), json!({"name":"A"}));
+        let run = |response: Value| {
+            decision(json!({}), "rule", &candidates, "secret:v1:ref", &mut |_, _| Ok(response.clone()))
+        };
+        assert_eq!(run(answer("board_1", 0.80)).unwrap(), Some(1));
+        assert_eq!(run(answer("board_1", 0.79)).unwrap(), None);
+        assert_eq!(run(answer("keep", 1.0)).unwrap(), None);
+        for invalid in [answer("board_2", 1.0), answer("board_1", 1.1), json!({"status":200,"body":"{}"})] {
+            assert!(matches!(run(invalid), Err(Failure::Response)));
+        }
+        let failed = run(json!({"status":403,"body":"sensitive response"})).unwrap_err().message();
+        assert!(failed.contains("403") && !failed.contains("sensitive"));
+    }
+
+    #[test]
+    fn publish_only_moves_after_success_and_reports_the_failing_step() {
+        let event = json!({"payload":{"post_id":8,"author_id":7,"bbs_id":0,"post_type":"words"}});
+        for status in [429, 200] {
+            let mut moves = 0;
+            let err = published(&event, &mut |op, args| match op {
+                "db.prefix" => Ok(json!("ls_")),
+                "db.query" => Ok(json!([{"revision":1,"active":1,"enabled":1,"authors":"",
+                    "author_groups":"[\"login\"]","boards":"1","since":1,
+                    "routing_rules":"rule","key_ref":"secret:v1:ref"}])),
+                "auth.visible" => Ok(json!([true])),
+                "post.get" => Ok(json!({"post_id":8,"author_id":7,"bbs_id":0,"kind":"words",
+                    "status":"publish","power":"open","published_at":2,"modified_at":2})),
+                "post.present" => Ok(json!({"items":[{"post_id":8,"author_id":7,"post_status":"publish",
+                    "is_open":true,"has_access":true,"bbs_access":true,"is_private":false,
+                    "has_hidden":false,"title_text":"sample"}]})),
+                "bbs.get" => Ok(json!({"bbs_id":1,"name":"A","settings":{"publish_types":[],"content_audit_policy":""}})),
+                "bbs.access.check" => Ok(json!({"allowed":true})),
+                "db.execute" => Ok(json!({"affected":1})),
+                "http.safe_fetch" if status == 429 => Ok(json!({"status":429})),
+                "http.safe_fetch" => Ok(answer("board_1", 0.9)),
+                "post.update" => {
+                    moves += 1;
+                    assert_eq!(args, &json!({"post_id":8,"actor_id":7,"patch":{"bbs_id":1}}));
+                    Err("FORBIDDEN: sensitive host detail".into())
+                }
+                _ => panic!("unexpected operation {op}"),
+            }).unwrap_err();
+            assert!(!err.message().contains("sensitive"));
+            if status == 429 {
+                assert_eq!(moves, 0);
+                assert!(matches!(err, Failure::Http(429)));
+            } else {
+                assert_eq!(moves, 1);
+                assert!(matches!(err, Failure::Move));
+            }
+        }
+    }
 }

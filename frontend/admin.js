@@ -21,9 +21,11 @@
       var routeForm = root.querySelector('#usdfan-route-form');
       var routeKey = root.querySelector('#usdfan-route-key');
       var routeSave = root.querySelector('#usdfan-route-save');
+      var routeTest = root.querySelector('#usdfan-route-test');
       var routeStatus = root.querySelector('[data-key-status]');
       var routeMounted = false;
       var routeRevision;
+      var routeConfigured = false;
       var hasVerifyOptions = false;
       var hadVerifyFilter = false;
       var filterReady = false;
@@ -58,9 +60,30 @@
       }
       function savedRouting(data) {
         routeRevision = data.revision;
+        routeConfigured = data.configured;
+        routeTest.disabled = !routeConfigured;
         hadVerifyFilter = data.verify_types.length > 0;
         routeStatus.textContent = data.configured ? '已配置 Jev 密钥。' : '尚未配置 Jev 密钥。';
         if (data.legacy) routeStatus.textContent += ' 已暂停旧版按用户分版。请勾选权限类型，确认范围后重新启用并保存。';
+      }
+      async function testRouting() {
+        if (routeTest.disabled || routeSave.disabled) return;
+        if (routeKey.value.trim()) {
+          message('请先保存新密钥，或清空输入框以测试已保存的密钥。', 'error');
+          return;
+        }
+        routeTest.disabled = routeSave.disabled = routeKey.disabled = true;
+        routeStatus.textContent = '正在用示例测试 Jev…';
+        try {
+          var data = await routing('routing_test');
+          if (controller.signal.aborted || !root.isConnected) return;
+          routeStatus.textContent = data.revision !== routeRevision ? '设置已变化，请刷新后重试。'
+            : data.matched ? 'Jev 调用成功，示例已正确分类。' : 'Jev 调用成功，示例未匹配预期板块或置信度不足。';
+        } catch (e) {
+          if (!controller.signal.aborted) routeStatus.textContent = e.message || 'Jev 测试失败。';
+        } finally {
+          if (!controller.signal.aborted) routeTest.disabled = routeSave.disabled = routeKey.disabled = false;
+        }
       }
       async function mountRouting() {
         if (routeMounted) return;
@@ -99,7 +122,7 @@
       async function submitRouting(event) {
         event.preventDefault();
         if (routeSave.disabled || (event.submitter && event.submitter !== routeSave)) return;
-        routeSave.disabled = routeKey.disabled = routeForm.inert = true;
+        routeTest.disabled = routeSave.disabled = routeKey.disabled = routeForm.inert = true;
         try {
           var { enabled, groups, types, boards, rules } = routingValues();
           if (groups.includes('verify') && hadVerifyFilter && !types.length && !window.confirm('清空指定类型后，将匹配所有有效认证用户。确认保存？')) return;
@@ -114,7 +137,10 @@
           if (!controller.signal.aborted && root.isConnected) message(e.message || '分版设置保存失败。', 'error');
         } finally {
           routeKey.value = '';
-          if (!controller.signal.aborted) routeSave.disabled = routeKey.disabled = routeForm.inert = false;
+          if (!controller.signal.aborted) {
+            routeSave.disabled = routeKey.disabled = routeForm.inert = false;
+            routeTest.disabled = !routeConfigured;
+          }
         }
       }
       function selectTab(tab) {
@@ -292,6 +318,7 @@
       }
       function preventSubmit(event) { event.preventDefault(); }
       routeForm.addEventListener('submit', submitRouting);
+      routeTest.addEventListener('click', testRouting);
       root.addEventListener('click', click);
       root.addEventListener('keydown', tabKey);
       form.addEventListener('submit', submit);
@@ -310,6 +337,7 @@
         pairing.value = routeKey.value = '';
         filter.removeEventListener('submit', preventSubmit);
         routeForm.removeEventListener('submit', submitRouting);
+        routeTest.removeEventListener('click', testRouting);
         form.removeEventListener('submit', submit);
         pushForm.removeEventListener('submit', submitPush);
       };

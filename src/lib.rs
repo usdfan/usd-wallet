@@ -254,11 +254,14 @@ fn dispatch(event: &str, input: &Value) -> Result<Value, String> {
             unregister()
         },
         "admin.page" => telegram::handle(event, input, host_call),
-        "routing_get" | "routing_save" => routing::admin(event, input, &mut host_call),
+        "routing_get" | "routing_save" | "routing_test" => routing::admin(event, input, &mut host_call),
         "post.published" => {
             let push = telegram::push::published(input, host_call);
-            if routing::published(input, &mut host_call).is_err() {
-                let _ = host_call("log.write", &json!({"level":"warn","message":"自动分版未完成；请检查设置及宿主日志","extra":{"post_id":input.pointer("/payload/post_id").and_then(Value::as_u64)}}));
+            if let Err(failure) = routing::published(input, &mut host_call) {
+                let _ = host_call("log.write", &json!({
+                    "level":"warn","message":format!("自动分版失败，{}", failure.message()),
+                    "extra":{"post_id":input.pointer("/payload/post_id").and_then(Value::as_u64)}
+                }));
             }
             push
         },

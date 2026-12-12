@@ -61,8 +61,8 @@ jobs:
               raise SystemExit(f"Unexpected catalog/update.json repo: {update_meta}")
           if manifest.get("catalog", {}).get("author") != "usd.fan":
               raise SystemExit("manifest.json catalog.author must be usd.fan")
-          if manifest.get("catalog", {}).get("author-uri") != "https://usd.fan":
-              raise SystemExit("manifest.json catalog.author-uri must point to https://usd.fan")
+          if manifest.get("catalog", {}).get("author-uri") != f"https://github.com/{update_meta['repo']}":
+              raise SystemExit("manifest.json catalog.author-uri must match catalog/update.json")
           versions["manifest.json"] = manifest["module"]["version"]
           if manifest["module"]["id"] != "usdfan-enhance":
               raise SystemExit("Expected the unified usdfan-enhance module")
