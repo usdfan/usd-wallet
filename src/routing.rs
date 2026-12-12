@@ -7,6 +7,7 @@ const SITE: &str = "api.typesafe.ai";
 const ENDPOINT: &str = "https://api.typesafe.ai/v1/systemone";
 const KEEP: &str = "keep";
 const CONFIDENCE: f64 = 0.80;
+const AUTHOR_LIMIT: usize = 100;
 const BOARD_LIMIT: usize = 16;
 
 fn table(call: &mut Host<'_>) -> Result<String, String> {
@@ -75,29 +76,24 @@ fn admin_view(cfg: &Value) -> Value {
         "configured":cfg["key_ref"].as_str().is_some_and(|s| !s.is_empty())})
 }
 
-// The host lists at most 200 boards; manual IDs also cover boards outside that list.
-fn board_options(call: &mut Host<'_>) -> Result<Vec<Value>, String> {
-    let list = call("bbs.list", &json!({"limit":200}))?;
-    let rows = list.as_array().ok_or("无法读取板块列表")?;
-    let ids: Vec<_> = rows.iter().filter_map(|b| b["bbs_id"].as_u64().filter(|id| *id > 0)).collect();
-    if ids.is_empty() {
-        return Ok(Vec::new());
-    }
-    let states = call("bbs.access.states", &json!({"bbs_ids":ids,"user_id":0}))?;
-    let public: BTreeSet<_> = states
-        .as_array()
-        .ok_or("无法读取板块权限")?
-        .iter()
-        .filter(|s| s["allowed"] == true)
-        .filter_map(|s| s["bbs_id"].as_u64())
-        .collect();
-    Ok(rows
-        .iter()
-        .filter_map(|b| {
-            let id = b["bbs_id"].as_u64().filter(|id| public.contains(id))?;
-            Some(json!({"id":id.to_string(),"name":b["name"].as_str()?}))
-        })
-        .collect())
+// AdminX's user_list and bbs_list read and write the same CSV strings as 1.6.0.
+// Seed the per-page fields from the existing row, never from a second module options store.
+fn admin_fields(view: &Value) -> Value {
+    json!([
+        {"id":"enabled","value":view["enabled"],"default":view["enabled"],
+         "type":"switcher","title":"启用 Jev 自动分版",
+         "desc":"指定用户的每条公开新帖都会参与，不限原板块。"},
+        {"id":"authors","value":view["authors"],"default":view["authors"],
+         "type":"user_list","title":"发帖用户","max":AUTHOR_LIMIT,
+         "desc":"仅处理所选用户的新帖，最多选择 100 人。"},
+        {"id":"boards","value":view["boards"],"default":view["boards"],
+         "type":"bbs_list","title":"目标板块","max":BOARD_LIMIT,
+         "desc":"最多选择 16 个板块。仅移入作者有权发帖且符合审核要求的公开板块。"},
+        {"id":"rules","value":view["rules"],"default":view["rules"],
+         "type":"textarea","title":"分版规则","rows":4,
+         "placeholder":"例如：交易工具的使用问题归工具交流，纯行情讨论归市场观察。",
+         "desc":"启用时必填，最多 1000 字。Jev 同时读取各候选板块的名称和简介。请勿填写隐私信息或密钥。"}
+    ])
 }
 
 pub fn admin(event: &str, input: &Value, call: &mut Host<'_>) -> Result<Value, String> {
@@ -108,7 +104,7 @@ pub fn admin(event: &str, input: &Value, call: &mut Host<'_>) -> Result<Value, S
     let cfg = config(&t, call)?;
     if event == "routing_get" {
         let mut view = admin_view(&cfg);
-        view["options"] = json!(board_options(call).unwrap_or_default());
+        view["fields"] = admin_fields(&view);
         return Ok(view);
     }
     if event != "routing_save" {
@@ -120,7 +116,7 @@ pub fn admin(event: &str, input: &Value, call: &mut Host<'_>) -> Result<Value, S
         Some("0") => false,
         _ => return Err("开关无效".into()),
     };
-    let authors = ids(&p["authors"], 100)?;
+    let authors = ids(&p["authors"], AUTHOR_LIMIT)?;
     let boards = ids(&p["boards"], BOARD_LIMIT)?;
     let rules = p["rules"].as_str().unwrap_or("").trim();
     if rules.chars().count() > 1000 {
@@ -134,7 +130,7 @@ pub fn admin(event: &str, input: &Value, call: &mut Host<'_>) -> Result<Value, S
             || rules.is_empty()
             || (reference.is_empty() && key.is_empty()))
     {
-        return Err("启用需配置用户 ID、目标板块、分版规则和 Jev 密钥".into());
+        return Err("启用前请选择发帖用户和目标板块，并填写分版规则和 Jev 密钥".into());
     }
     let authors = csv(&authors);
     let boards = csv(&boards);
@@ -354,7 +350,7 @@ pub fn published(input: &Value, call: &mut Host<'_>) -> Result<(), String> {
     }
     let t = table(call)?;
     let cfg = config(&t, call)?;
-    if cfg["active"] != 1 || cfg["enabled"] != 1 || !ids(&cfg["authors"], 100)?.contains(&author) {
+    if cfg["active"] != 1 || cfg["enabled"] != 1 || !ids(&cfg["authors"], AUTHOR_LIMIT)?.contains(&author) {
         return Ok(());
     }
     let boards = ids(&cfg["boards"], BOARD_LIMIT)?;

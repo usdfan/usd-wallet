@@ -2,12 +2,12 @@
   "name": "USD.FAN 社区增强",
   "title": "USD.FAN 社区增强设置",
   "icon": "remix-icon ri-puzzle-line",
-  "description": "配置权限导航；Telegram 入群审核请打开后台侧栏的「Telegram 群审核」。",
+  "description": "配置权限导航；Jev 自动分版和 Telegram 功能请打开电脑端后台侧栏的「社区增强设置」。",
   "fields": [
     {
       "type": "notice",
       "style": "info",
-      "content": "Telegram 入群审核在后台侧栏「Telegram 群审核」中管理，包含 Cloudflare 配对、群配置、审核记录和失败重试。Bot Username 和 Token 复用主题设置 → 登录注册 → 第三方登录 → Telegram。"
+      "content": "Jev 自动分版请在电脑端后台「社区增强设置 → 自动分版」中选择用户和板块。Telegram 入群审核也在该侧栏页面中管理，包含 Cloudflare 配对、群配置、审核记录和失败重试。Bot Username 和 Token 复用主题设置 → 登录注册 → 第三方登录 → Telegram。"
     },
     {
       "type": "notice",

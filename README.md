@@ -1,10 +1,12 @@
-# USD.FAN 社区增强 · usdfan-enhance 1.6.0
+# USD.FAN 社区增强 · usdfan-enhance 1.6.1
 
 USD.FAN 社区的 LightSNS 增强模块：按权限为电脑端 SNS 菜单添加链接按钮，并保留原 `usd-wallet` 的双端 USD 金额展示和 USDT 提现表单增强。安装、启停和设置只管理一个模块。1.3.0 增加由 Cloudflare Worker 与 SQLite Durable Object 执行的 Telegram 新成员入群审核，论坛负责实时资格查询和后台管理。1.4.0 增加入群 Mini App 审核页及可配置的欢迎语：支持 `{username}`（完整 Telegram 用户名或昵称）和 `{userid}`（Telegram 数字 ID），发送成功后 120 秒安排删除。
 
 ## Jev 新帖自动分版
 
-在后台「社区增强设置 → 自动分版」指定发帖用户（最多 100 个 ID），从公开板块列表添加目标板块（可直接编辑 ID，最多 16 个），填写分版规则和 [TypeSafe Jev](https://docs.typesafe.ai/) API Key，再启用。默认关闭。规则例：「工具使用问题归工具交流，纯行情讨论归市场观察。」板块简介直接读取论坛当前配置，不用在插件重复维护。
+在**电脑端后台**「社区增强设置 → 自动分版」使用 [LightSNS 原生选择器](https://lightsns.com/docs/module/settings)搜索并选择发帖用户（最多 100 人）和目标板块（最多 16 个），填写分版规则和 [TypeSafe Jev](https://docs.typesafe.ai/) API Key，再启用。默认关闭。规则例：「工具使用问题归工具交流，纯行情讨论归市场观察。」板块简介直接读取论坛当前配置，不用在插件重复维护。
+
+从 1.6.0 升级会沿用原有选择、规则、开关和密钥，无需重新填写。选择器由[电脑端后台原生表单](https://lightsns.com/docs/module/admin-page)提供，手机版后台不支持；看不到选择器时请检查 LightSNS 版本并刷新电脑端后台。保存时密钥留空表示保留，清空用户或板块需先关闭自动分版。
 
 指定作者的每条公开新帖均从 [LightSNS 的 `post.published`](https://lightsns.com/docs/module/hooks) 进入，不限原板块，未分版、定时发布及审核通过也适用。只处理当前配置生效后发布的帖子，不扫描旧帖，不处理编辑、评论或私信。非公开、带隐藏内容或无法核实游客可见性的帖子不会发送。仅有媒体时按公开标题和类型等现有文字判断，不上传媒体、附件、作者资料或原始元数据。
 
@@ -69,7 +71,7 @@ USD.FAN 社区的 LightSNS 增强模块：按权限为电脑端 SNS 菜单添加
 
 ## 安装与从旧版迁移
 
-从对应 GitHub Release 下载 `usdfan-enhance-1.6.0.lsmod` 和 `SHA256SUMS`；也可按下文从源码构建。安装坐标为 `pc/gadget/usdfan-enhance`，虽然归类在电脑端，钱包增强同时覆盖移动端。
+从对应 GitHub Release 下载 `usdfan-enhance-1.6.1.lsmod` 和 `SHA256SUMS`；也可按下文从源码构建。安装坐标为 `pc/gadget/usdfan-enhance`，虽然归类在电脑端，钱包增强同时覆盖移动端。
 
 已安装 1.4.1 的站点可用模块更新器检测并升级。已安装 1.4.0 的站点可在模块更新器中手动绑定 `usdfan/usd-wallet` 后检测更新。
 
