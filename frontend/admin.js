@@ -38,57 +38,59 @@
         if ([false, 0, '0', 'false', '', undefined].includes(value)) return false;
         throw new Error('原生开关值无效，请刷新后重试。');
       }
-      function keyStatus(configured) {
-        routeStatus.textContent = configured ? '已配置 Jev 密钥。' : '尚未配置 Jev 密钥。';
+      async function routing(action, params) {
+        var response = await LS.request('/admin/api/Module/Action',
+          Object.assign({ module: 'usdfan-enhance', action: action }, params),
+          { api_type: 'full', signal: controller.signal });
+        if (response.code !== 1 || typeof response.data?.revision !== 'string') {
+          throw new Error(response.msg || '分版设置保存失败。');
+        }
+        return response.data;
       }
-      function validRoutingFields(fields) {
-        var types = { enabled: 'switcher', groups: 'checkbox', verify_types: 'checkbox', boards: 'bbs_list', rules: 'textarea' };
-        var ids = Object.keys(types);
-        return Array.isArray(fields) && fields.length === ids.length && ids.every(function (id) {
-          return fields.some(function (field) {
-            if (!field || field.id !== id || field.type !== types[id]) return false;
-            if (field.type === 'checkbox') {
-              if (!Array.isArray(field.value) || !field.options || typeof field.options !== 'object' || Array.isArray(field.options)) return false;
-              var keys = Object.keys(field.options);
-              return (id === 'verify_types' || keys.length > 0) && field.value.every(function (v) { return keys.includes(v); });
-            }
-            return typeof field.value === (id === 'enabled' ? 'boolean' : 'string');
-          });
-        });
+      function routingValues() {
+        var { enabled, groups, boards, rules, verify_types: types } = AdminX.collectFormData(routeForm);
+        if (!Array.isArray(groups) || typeof boards !== 'string' || typeof rules !== 'string') {
+          throw new Error('原生表单数据不完整，请刷新后重试。');
+        }
+        if (!groups.includes('verify') || (!hasVerifyOptions && types === undefined)) types = [];
+        if (!Array.isArray(types)) throw new Error('无法读取所选认证类型，请刷新后重试。');
+        return { enabled: checked(enabled), groups, types, boards, rules };
       }
-      function selectedTypes(values) {
-        if (!hasVerifyOptions && values.verify_types === undefined) return [];
-        if (!Array.isArray(values.verify_types)) throw new Error('无法读取所选认证类型，请刷新后重试。');
-        return values.verify_types;
+      function savedRouting(data) {
+        routeRevision = data.revision;
+        hadVerifyFilter = data.verify_types.length > 0;
+        routeStatus.textContent = data.configured ? '已配置 Jev 密钥。' : '尚未配置 Jev 密钥。';
+        if (data.legacy) routeStatus.textContent += ' 已暂停旧版按用户分版。请勾选权限类型，确认范围后重新启用并保存。';
       }
       async function mountRouting() {
         if (routeMounted) return;
         routeMounted = true;
         routeStatus.textContent = '正在加载分版设置…';
         try {
-          if (typeof AdminX.renderFieldForm !== 'function' || typeof AdminX.collectFormData !== 'function') throw new Error();
-          var response = await LS.request('/admin/api/Module/Action', {
-            module: 'usdfan-enhance', action: 'routing_get'
-          }, { api_type: 'full', signal: controller.signal });
+          var data = await routing('routing_get');
           if (controller.signal.aborted || !root.isConnected) return;
-          if (response.code !== 1 || !response.data || typeof response.data.revision !== 'string' || !validRoutingFields(response.data.fields)) throw new Error();
           if (routeForm.closest('[hidden]')) {
             routeMounted = false;
             return;
           }
-          var types = response.data.fields.find(function (f) { return f.id === 'verify_types'; });
-          var saved = types.value.slice();
-          hasVerifyOptions = Object.keys(types.options).length > 0;
-          hadVerifyFilter = saved.length > 0;
-          await AdminX.renderFieldForm(routeForm, response.data.fields, 'usdfan_routing');
-          if (controller.signal.aborted || !root.isConnected) return;
-          if (response.data.groups.includes('verify')) {
-            var rendered = selectedTypes(AdminX.collectFormData(routeForm));
-            if (rendered.length !== saved.length || saved.some(function (id) { return !rendered.includes(id); })) throw new Error();
+          var controls = Object.fromEntries(data.fields.map(f => [f.id, f]));
+          var { enabled, groups, verify_types, boards, rules, ...extra } = controls;
+          function choices(field) {
+            if (field.type !== 'checkbox' || typeof field.options !== 'object' || Array.isArray(field.options) ||
+                !field.value.every(id => Object.hasOwn(field.options, id))) throw new Error();
+            return Object.keys(field.options).length > 0;
           }
-          routeRevision = response.data.revision;
-          keyStatus(response.data.configured);
-          if (response.data.legacy) routeStatus.textContent += ' 已暂停旧版按用户分版。请勾选权限类型，确认范围后重新启用并保存。';
+          if (Object.keys(extra).length || Object.keys(controls).length !== data.fields.length ||
+              enabled.type !== 'switcher' || boards.type !== 'bbs_list' || rules.type !== 'textarea' || !choices(groups)) throw new Error();
+          hasVerifyOptions = choices(verify_types);
+          await AdminX.renderFieldForm(routeForm, data.fields, 'usdfan_routing');
+          if (controller.signal.aborted || !root.isConnected) return;
+          // Verify what the native controls actually mounted before enabling Save.
+          var initial = routingValues();
+          function matches(saved, actual) { return saved.length === actual.length && saved.every(id => actual.includes(id)); }
+          if (initial.enabled !== data.enabled || !matches(data.groups, initial.groups) ||
+              (initial.groups.includes('verify') && !matches(data.verify_types, initial.types))) throw new Error();
+          savedRouting(data);
           routeKey.disabled = routeSave.disabled = false;
         } catch (_) {
           if (!controller.signal.aborted) routeStatus.textContent = '无法加载原生分版表单，请检查 LightSNS 版本并刷新电脑端后台。';
@@ -99,24 +101,14 @@
         if (routeSave.disabled || (event.submitter && event.submitter !== routeSave)) return;
         routeSave.disabled = routeKey.disabled = routeForm.inert = true;
         try {
-          var values = AdminX.collectFormData(routeForm);
-          if (!values || !Array.isArray(values.groups) || typeof values.boards !== 'string' || typeof values.rules !== 'string') {
-            throw new Error('原生表单数据不完整，请刷新后重试。');
-          }
-          var verify = values.groups.includes('verify');
-          var types = verify ? selectedTypes(values) : [];
-          if (verify && hadVerifyFilter && !types.length && !window.confirm('清空指定类型后，将匹配所有有效认证用户。确认保存？')) return;
-          var response = await LS.request('/admin/api/Module/Action', {
-            module: 'usdfan-enhance', action: 'routing_save',
-            verify_types: JSON.stringify(types),
-            enabled: checked(values.enabled) ? '1' : '0', revision: routeRevision,
-            groups: JSON.stringify(values.groups), boards: values.boards, rules: values.rules, key: routeKey.value
-          }, { api_type: 'full', signal: controller.signal });
+          var { enabled, groups, types, boards, rules } = routingValues();
+          if (groups.includes('verify') && hadVerifyFilter && !types.length && !window.confirm('清空指定类型后，将匹配所有有效认证用户。确认保存？')) return;
+          var data = await routing('routing_save', {
+            enabled: enabled ? '1' : '0', revision: routeRevision, key: routeKey.value,
+            groups: JSON.stringify(groups), verify_types: JSON.stringify(types), boards, rules
+          });
           if (controller.signal.aborted || !root.isConnected) return;
-          if (response.code !== 1) throw new Error(response.msg || '分版设置保存失败。');
-          if (verify) hadVerifyFilter = types.length > 0;
-          routeRevision = response.data.revision;
-          keyStatus(response.data.configured);
+          savedRouting(data);
           message('分版设置已保存。', 'success');
         } catch (e) {
           if (!controller.signal.aborted && root.isConnected) message(e.message || '分版设置保存失败。', 'error');
