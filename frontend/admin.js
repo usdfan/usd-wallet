@@ -9,28 +9,44 @@
     init: function () {
       var root = document.getElementById('usdfan-tg-admin');
       if (!root) return;
+      var reviewPanel = root.querySelector('#usdfan-tg-review-panel');
+      var pushPanel = root.querySelector('#usdfan-tg-push-panel');
       var form = root.querySelector('#usdfan-tg-form');
       var pushForm = root.querySelector('#usdfan-tg-push-form');
+      var reviewSave = root.querySelector('#usdfan-tg-save');
+      var pairing = root.querySelector('#usdfan-tg-pairing');
+      var pushSave = root.querySelector('#usdfan-tg-push-save');
+      var filter = root.querySelector('#usdfan-tg-filter');
+      var pushMounted = false;
       var routeForm = root.querySelector('#usdfan-route-form');
       var routeKey = root.querySelector('#usdfan-route-key');
       var routeSave = root.querySelector('#usdfan-route-save');
       var routeStatus = root.querySelector('[data-key-status]');
       var routeMounted = false;
+      var routeRevision;
+      var filterReady = false;
       var tabs = Array.from(root.querySelectorAll('[role="tab"]'));
       var page = this;
       var offset = 0;
       var hasMore = false;
       var controller = new AbortController();
       var busy = false;
+      function checked(value) {
+        if ([true, 1, '1', 'true'].includes(value)) return true;
+        if ([false, 0, '0', 'false', '', undefined].includes(value)) return false;
+        throw new Error('原生开关值无效，请刷新后重试。');
+      }
       function keyStatus(configured) {
         routeStatus.textContent = configured ? '已配置 Jev 密钥。' : '尚未配置 Jev 密钥。';
       }
       function validRoutingFields(fields) {
-        var types = { enabled: 'switcher', authors: 'user_list', boards: 'bbs_list', rules: 'textarea' };
+        var types = { enabled: 'switcher', groups: 'checkbox', boards: 'bbs_list', rules: 'textarea' };
         var ids = Object.keys(types);
         return Array.isArray(fields) && fields.length === ids.length && ids.every(function (id) {
           return fields.some(function (field) {
-            return field && field.id === id && field.type === types[id] && typeof field.value === (id === 'enabled' ? 'boolean' : 'string');
+            if (!field || field.id !== id || field.type !== types[id]) return false;
+            if (id === 'groups') return Array.isArray(field.value) && field.options && Object.keys(field.options).length > 0;
+            return typeof field.value === (id === 'enabled' ? 'boolean' : 'string');
           });
         });
       }
@@ -44,14 +60,16 @@
             module: 'usdfan-enhance', action: 'routing_get'
           }, { api_type: 'full', signal: controller.signal });
           if (controller.signal.aborted || !root.isConnected) return;
-          if (response.code !== 1 || !response.data || !validRoutingFields(response.data.fields)) throw new Error();
+          if (response.code !== 1 || !response.data || typeof response.data.revision !== 'string' || !validRoutingFields(response.data.fields)) throw new Error();
           if (routeForm.closest('[hidden]')) {
             routeMounted = false;
             return;
           }
           await AdminX.renderFieldForm(routeForm, response.data.fields, 'usdfan_routing');
           if (controller.signal.aborted || !root.isConnected) return;
+          routeRevision = response.data.revision;
           keyStatus(response.data.configured);
+          if (response.data.legacy) routeStatus.textContent += ' 已暂停旧版按用户分版。请勾选权限类型，确认范围后重新启用并保存。';
           routeKey.disabled = routeSave.disabled = false;
         } catch (_) {
           if (!controller.signal.aborted) routeStatus.textContent = '无法加载原生分版表单，请检查 LightSNS 版本并刷新电脑端后台。';
@@ -63,16 +81,17 @@
         routeSave.disabled = routeKey.disabled = routeForm.inert = true;
         try {
           var values = AdminX.collectFormData(routeForm);
-          if (!values || typeof values.authors !== 'string' || typeof values.boards !== 'string' || typeof values.rules !== 'string') {
+          if (!values || !Array.isArray(values.groups) || typeof values.boards !== 'string' || typeof values.rules !== 'string') {
             throw new Error('原生表单数据不完整，请刷新后重试。');
           }
           var response = await LS.request('/admin/api/Module/Action', {
             module: 'usdfan-enhance', action: 'routing_save',
-            enabled: [true, 1, '1', 'true'].includes(values.enabled) ? '1' : '0',
-            authors: values.authors, boards: values.boards, rules: values.rules, key: routeKey.value
+            enabled: checked(values.enabled) ? '1' : '0', revision: routeRevision,
+            groups: JSON.stringify(values.groups), boards: values.boards, rules: values.rules, key: routeKey.value
           }, { api_type: 'full', signal: controller.signal });
           if (controller.signal.aborted || !root.isConnected) return;
           if (response.code !== 1) throw new Error(response.msg || '分版设置保存失败。');
+          routeRevision = response.data.revision;
           keyStatus(response.data.configured);
           message('分版设置已保存。', 'success');
         } catch (e) {
@@ -90,6 +109,10 @@
           document.getElementById(item.getAttribute('aria-controls')).hidden = !selected;
         });
         if (tab.id === 'usdfan-route-tab') mountRouting();
+        if (tab.id === 'usdfan-tg-push-tab' && !pushMounted) {
+          pushMounted = true;
+          renderPush(initial.push);
+        }
       }
       function tabKey(event) {
         var index = tabs.indexOf(event.target);
@@ -101,14 +124,47 @@
         tabs[next].focus();
       }
       function message(text, level) { var node = root.querySelector('#usdfan-tg-message'); node.textContent = text; node.dataset.level = level || ''; }
-      function push(data) {
-        if (!data) return;
-        pushForm.elements.enabled.checked = data.enabled === true;
-        pushForm.elements.channel_id.value = data.channel_id || '';
+      async function renderNative(target, name, fields, values) {
+        if (typeof AdminX.collectFormData !== 'function') throw new Error();
+        fields.forEach(function (field) {
+          var value = values[field.id];
+          if (typeof value !== (field.type === 'switcher' ? 'boolean' : 'string')) throw new Error();
+          field.value = field.default = value;
+        });
+        await AdminX.renderFieldForm(target, fields, name);
       }
-      function local(data, fill) {
+      function formError(target) {
+        if (!controller.signal.aborted) target.textContent = '原生表单无法加载，请检查 LightSNS 版本并刷新电脑端后台。';
+      }
+      async function renderPush(data) {
+        pushSave.disabled = true;
+        try {
+          await renderNative(pushForm, 'usdfan_push', [
+            { id: 'push_enabled', type: 'switcher', title: '启用推送' },
+            { id: 'channel_id', type: 'text', title: 'Telegram 频道 ID', placeholder: '-100…', maxlength: 20, desc: '填写数字频道 ID，并给 Bot 配置在频道中发布消息的权限。' }
+          ], { push_enabled: data.enabled, channel_id: data.channel_id });
+          if (!controller.signal.aborted) pushSave.disabled = false;
+        } catch (_) { formError(pushForm); }
+      }
+      async function renderReview(settings) {
+        reviewSave.disabled = pairing.disabled = true;
+        try {
+          if (!['off', 'observe', 'auto'].includes(settings.mode) || !['miniapp', 'legacy'].includes(settings.join_flow)) throw new Error();
+          await renderNative(form, 'usdfan_review', [
+            { id: 'review_enabled', type: 'switcher', title: '启用群审核', desc: '关闭后停止审核。开启后默认只记录判断，不处理入群申请。' },
+            { id: 'auto_review', type: 'switcher', title: '自动审批', desc: '仅在群审核开启时生效。打开后 Bot 会实际批准或拒绝入群申请。' },
+            { id: 'join_flow', type: 'select', title: '入群流程', options: { miniapp: 'Mini App 审核页', legacy: '普通入群申请' }, desc: '审核页直接识别 Telegram 身份。请先启用 Bot 入群查询能力，并将其选为目标群的 Guard Bot。' },
+            { id: 'group', type: 'text', title: 'Telegram 目标群', placeholder: '@群用户名 或 -100… 群 ID', desc: '公开群需开启审批新成员，Bot 需有管理员审批权限。' },
+            { id: 'worker_url', type: 'text', title: 'Cloudflare Worker 地址', required: true, placeholder: 'https://usdfan-telegram.你的子域.workers.dev', desc: '填写不带路径的 HTTPS 地址。' },
+            { id: 'bind_url', type: 'text', title: '绑定入口', placeholder: '留空使用论坛首页', desc: '填写本站已有的账号设置地址。' },
+            { id: 'instruction', type: 'textarea', rows: 3, title: '未绑定时的说明', required: true, desc: '最多 1000 字。' },
+            { id: 'welcome_template', type: 'textarea', rows: 3, title: '入群欢迎语', desc: '支持 {username}（完整 Telegram 用户名，无用户名时取完整昵称）、{userid}（Telegram 数字 ID）。按纯文本发送，成功后 120 秒删除；留空关闭欢迎消息。' }
+          ], Object.assign({}, settings, { review_enabled: settings.mode !== 'off', auto_review: settings.mode === 'auto' }));
+          if (!controller.signal.aborted) reviewSave.disabled = pairing.disabled = false;
+        } catch (_) { formError(form); }
+      }
+      function local(data) {
         if (!data) return;
-        if (fill) Object.keys(data.settings || {}).forEach(function (key) { if (form.elements[key]) form.elements[key].value = data.settings[key]; });
         root.querySelector('#usdfan-tg-native').textContent = '原生 Bot：' + (data.bot_username ? '@' + data.bot_username : '尚未设置用户名') + '；Token ' + (data.bot_configured ? '已配置' : '尚未配置') + '；' + (data.paired ? '已保存配对密钥' : '尚未配对');
         root.querySelector('#usdfan-tg-sync').textContent = data.synced ? '当前配置已同步到 Cloudflare。' : '当前配置尚未同步。' + (data.sync_error && data.sync_error !== 'pending_sync' ? ' ' + data.sync_error : '');
       }
@@ -139,60 +195,104 @@
       async function action(name, params) {
         if (busy) return;
         busy = true;
-        var buttons = root.querySelectorAll('.usdfan-tg-tabs button:enabled, .usdfan-tg-controls button:enabled:not(#usdfan-route-save)');
+        var buttons = root.querySelectorAll('.usdfan-tg-tabs button:enabled, [data-tg-action]:enabled, [data-tg-page]:enabled, [data-tg-retry]:enabled');
+        reviewPanel.inert = pushPanel.inert = true;
         buttons.forEach(function (b) { b.disabled = true; });
         try {
           var response = await LS.request('/admin/api/Module/Action', Object.assign({ module: 'usdfan-enhance', action: 'telegram_admin_' + name }, params || {}), { api_type: 'full', timeout: 60000, signal: controller.signal });
-          if (!root.isConnected) return;
+          if (controller.signal.aborted || !root.isConnected) return;
           if (response.code !== 1) throw new Error(response.msg || '操作失败');
           var data = response.data || {};
           if (name === 'push_save') {
-            push(data.push);
+            await renderPush(data.push);
+            if (controller.signal.aborted) return;
             message('推送设置已保存。', 'success');
             return;
           }
-          local(data.local, name === 'save' || name === 'webhook_remove');
+          local(data.local);
+          if (name === 'save' || name === 'webhook_remove') await renderReview(data.local && data.local.settings);
+          if (controller.signal.aborted) return;
           if (data.cloud && data.cloud.items) events(data.cloud); else status(data.cloud);
-          form.elements.pairing_secret.value = '';
           message(name === 'save' && data.synchronized === false ? '设置已保存，但尚未同步。请检查云端部署后重新同步。' : '操作完成。', name === 'save' && data.synchronized === false ? 'error' : 'success');
         } catch (error) {
           if (!controller.signal.aborted && root.isConnected) {
+            // The host pauses locally before removing the remote webhook. Never restore a stale auto mode.
+            if (name === 'webhook_remove') {
+              reviewSave.disabled = pairing.disabled = true;
+              pairing.value = '';
+              form.textContent = '请刷新页面，核实当前群审核状态后再保存。';
+            }
             message(error.message || error.msg || '请求失败', 'error');
             if (['save', 'sync', 'webhook_remove'].indexOf(name) !== -1) root.querySelector('#usdfan-tg-sync').textContent = '尚未确认云端状态，请检查后重新同步。';
           }
         }
-        finally { busy = false; if (root.isConnected) buttons.forEach(function (b) { b.disabled = false; }); }
+        finally {
+          busy = false;
+          if (name === 'save') pairing.value = '';
+          if (!controller.signal.aborted && root.isConnected) {
+            reviewPanel.inert = pushPanel.inert = false;
+            buttons.forEach(function (b) { b.disabled = false; });
+          }
+        }
       }
       function click(event) {
         var button = event.target.closest('button'); if (!button || !root.contains(button)) return;
         if (tabs.includes(button)) { selectTab(button); return; }
         if (button.dataset.tgRetry) { action('retry', { event_key: button.dataset.tgRetry }); return; }
-        if (button.dataset.tgPage) { if (button.dataset.tgPage === 'next' && hasMore) offset += 30; else if (button.dataset.tgPage === 'previous' && offset > 0) offset -= 30; else return; action('events', { offset: String(offset), status: root.querySelector('#usdfan-tg-filter').value }); return; }
         var name = button.dataset.tgAction;
-        if (name === 'events') { offset = 0; action(name, { offset: '0', status: root.querySelector('#usdfan-tg-filter').value }); } else if (name) action(name);
+        if (button.dataset.tgPage || name === 'events') {
+          if (busy) return;
+          var next = button.dataset.tgPage;
+          if ((next === 'next' && !hasMore) || (next === 'previous' && !offset)) return;
+          try {
+            if (!filterReady) throw new Error();
+            var selected = AdminX.collectFormData(filter).status;
+            if (selected !== 'all' && !Object.hasOwn(states, selected)) throw new Error();
+            offset = next === 'next' ? offset + 30 : next === 'previous' ? offset - 30 : 0;
+            action('events', { offset: String(offset), status: selected === 'all' ? '' : selected });
+          } catch (_) { message('审核筛选器尚未就绪，请稍后重试。', 'error'); }
+        } else if (name) action(name);
       }
       function submit(event) {
         event.preventDefault();
-        var config = {}; ['mode', 'group', 'worker_url', 'instruction', 'bind_url', 'join_flow', 'welcome_template'].forEach(function (key) { config[key] = form.elements[key].value; });
-        action('save', { config: JSON.stringify(config), pairing_secret: form.elements.pairing_secret.value });
+        if (busy || reviewSave.disabled || (event.submitter && event.submitter !== reviewSave)) return;
+        try {
+          var data = AdminX.collectFormData(form);
+          var config = { mode: !checked(data.review_enabled) ? 'off' : checked(data.auto_review) ? 'auto' : 'observe' };
+          ['group', 'worker_url', 'instruction', 'bind_url', 'join_flow', 'welcome_template'].forEach(function (key) { config[key] = data[key]; });
+          action('save', { config: JSON.stringify(config), pairing_secret: pairing.value });
+        } catch (_) {
+          pairing.value = '';
+          message('无法读取群审核设置，请刷新后重试。', 'error');
+        }
       }
       function submitPush(event) {
         event.preventDefault();
-        action('push_save', { config: JSON.stringify({ enabled: pushForm.elements.enabled.checked, channel_id: pushForm.elements.channel_id.value }) });
+        if (busy || pushSave.disabled || (event.submitter && event.submitter !== pushSave)) return;
+        try {
+          var data = AdminX.collectFormData(pushForm);
+          action('push_save', { config: JSON.stringify({ enabled: checked(data.push_enabled), channel_id: data.channel_id }) });
+        } catch (_) { message('无法读取推送设置，请刷新后重试。', 'error'); }
       }
+      function preventSubmit(event) { event.preventDefault(); }
       routeForm.addEventListener('submit', submitRouting);
       root.addEventListener('click', click);
       root.addEventListener('keydown', tabKey);
       form.addEventListener('submit', submit);
       pushForm.addEventListener('submit', submitPush);
       var initial = AdminX.currentPageData || {};
-      local(initial, true);
-      push(initial.push);
+      local(initial);
+      renderReview(initial.settings);
+      filter.addEventListener('submit', preventSubmit);
+      renderNative(filter, 'usdfan_review_filter', [
+        { id: 'status', type: 'select', title: '审核状态', options: { all: '全部', awaiting_binding: '等待用户绑定', approved: '已批准', declined: '已拒绝', observed: '仅记录', retry: '等待重试', manual: '待人工处理', closed: '申请已结束' } }
+      ], { status: 'all' }).then(function () { filterReady = true; }).catch(function () { formError(filter); });
       page.cleanup = function () {
         controller.abort();
         root.removeEventListener('click', click);
         root.removeEventListener('keydown', tabKey);
-        routeKey.value = '';
+        pairing.value = routeKey.value = '';
+        filter.removeEventListener('submit', preventSubmit);
         routeForm.removeEventListener('submit', submitRouting);
         form.removeEventListener('submit', submit);
         pushForm.removeEventListener('submit', submitPush);

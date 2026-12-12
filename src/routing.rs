@@ -7,7 +7,20 @@ const SITE: &str = "api.typesafe.ai";
 const ENDPOINT: &str = "https://api.typesafe.ai/v1/systemone";
 const KEEP: &str = "keep";
 const CONFIDENCE: f64 = 0.80;
-const AUTHOR_LIMIT: usize = 100;
+// auth.visible treats an unknown power as visible. Validate the whole set both on save
+// and on read. Post access gates (e.g. pay) are not author permissions.
+const AUTHOR_GROUPS: &[(&str, &str)] = &[
+    ("login", "所有登录用户"),
+    ("vip", "VIP 用户"),
+    ("verify", "认证用户"),
+    ("no_vip", "非 VIP 用户"),
+    ("no_verify", "非认证用户"),
+    ("admin", "管理团队"),
+    ("super_admin", "超级管理员"),
+    ("inspector", "可删除他人内容的用户"),
+    ("auditor", "可审核内容的用户"),
+    ("sock_puppet", "可切换马甲的用户"),
+];
 const BOARD_LIMIT: usize = 16;
 
 fn table(call: &mut Host<'_>) -> Result<String, String> {
@@ -22,7 +35,7 @@ fn table(call: &mut Host<'_>) -> Result<String, String> {
 pub fn initialize(call: &mut Host<'_>) -> Result<(), String> {
     let t = table(call)?;
     for sql in [
-        format!("CREATE TABLE IF NOT EXISTS {t} (id TINYINT UNSIGNED PRIMARY KEY, active TINYINT UNSIGNED NOT NULL DEFAULT 1, enabled TINYINT UNSIGNED NOT NULL DEFAULT 0, authors TEXT NOT NULL, boards TEXT NOT NULL, routing_rules VARCHAR(1000) NOT NULL DEFAULT '', key_ref VARCHAR(255) NOT NULL DEFAULT '', revision BIGINT UNSIGNED NOT NULL DEFAULT 0, since BIGINT NOT NULL DEFAULT 0) ENGINE=InnoDB"),
+        format!("CREATE TABLE IF NOT EXISTS {t} (id TINYINT UNSIGNED PRIMARY KEY, active TINYINT UNSIGNED NOT NULL DEFAULT 1, enabled TINYINT UNSIGNED NOT NULL DEFAULT 0, authors TEXT NOT NULL, author_groups VARCHAR(255) NOT NULL DEFAULT '[]', boards TEXT NOT NULL, routing_rules VARCHAR(1000) NOT NULL DEFAULT '', key_ref VARCHAR(255) NOT NULL DEFAULT '', revision BIGINT UNSIGNED NOT NULL DEFAULT 0, since BIGINT NOT NULL DEFAULT 0) ENGINE=InnoDB"),
         format!("INSERT IGNORE INTO {t} (id,authors,boards) VALUES (1,'','')"),
         format!("UPDATE {t} SET active=1,revision=revision+1,since=UNIX_TIMESTAMP() WHERE id=1 AND active=0"),
         format!("CREATE TABLE IF NOT EXISTS {t}_seen (post_id BIGINT UNSIGNED PRIMARY KEY) ENGINE=InnoDB"),
@@ -30,9 +43,24 @@ pub fn initialize(call: &mut Host<'_>) -> Result<(), String> {
         call("db.execute", &json!({"sql": sql}))?;
     }
     // Older preview installs have the board list but no policy. Leave them opt-in.
-    if config(&t, call)?.get("routing_rules").is_none() {
-        call("db.execute", &json!({"sql":format!("ALTER TABLE {t} ADD COLUMN routing_rules VARCHAR(1000) NOT NULL DEFAULT ''")}))?;
+    let cfg = config(&t, call)?;
+    if cfg.get("routing_rules").is_none() {
+        call(
+            "db.execute",
+            &json!({"sql":format!("ALTER TABLE {t} ADD COLUMN routing_rules VARCHAR(1000) NOT NULL DEFAULT ''")}),
+        )?;
     }
+    // Legacy user IDs never imply an audience. Preserve key, boards and rules; pause until opt-in.
+    if cfg.get("author_groups").is_none() {
+        call(
+            "db.execute",
+            &json!({"sql":format!("ALTER TABLE {t} ADD COLUMN author_groups VARCHAR(255) NOT NULL DEFAULT '[]'")}),
+        )?;
+    }
+    call(
+        "db.execute",
+        &json!({"sql":format!("UPDATE {t} SET enabled=0,revision=revision+1 WHERE id=1 AND enabled=1 AND (author_groups='[]' OR authors<>'')")}),
+    )?;
     Ok(())
 }
 
@@ -70,22 +98,61 @@ fn csv(ids: &BTreeSet<u64>) -> String {
     ids.iter().map(u64::to_string).collect::<Vec<_>>().join(",")
 }
 
-fn admin_view(cfg: &Value) -> Value {
-    let rules = cfg["routing_rules"].as_str().unwrap_or("").trim();
-    json!({"enabled":cfg["enabled"]==1 && !rules.is_empty(),"authors":cfg["authors"],"boards":cfg["boards"],"rules":rules,
-        "configured":cfg["key_ref"].as_str().is_some_and(|s| !s.is_empty())})
+fn groups(raw: &Value) -> Result<BTreeSet<String>, String> {
+    let encoded = raw
+        .as_str()
+        .filter(|s| s.len() <= 255)
+        .ok_or("请刷新后台并重新选择权限类型")?;
+    let selected: Vec<String> = serde_json::from_str(encoded).map_err(|_| "权限类型格式无效")?;
+    if selected
+        .iter()
+        .any(|g| !AUTHOR_GROUPS.iter().any(|(key, _)| key == g))
+    {
+        return Err("未知的发帖用户权限类型".into());
+    }
+    Ok(selected.into_iter().collect())
 }
 
-// AdminX's user_list and bbs_list read and write the same CSV strings as 1.6.0.
-// Seed the per-page fields from the existing row, never from a second module options store.
+fn eligible(author: u64, selected: &BTreeSet<String>, call: &mut Host<'_>) -> Result<bool, String> {
+    if selected.is_empty() || author == 0 {
+        return Ok(false);
+    }
+    let rules: Vec<_> = selected
+        .iter()
+        .map(|power| json!({"power":power}))
+        .collect();
+    let result = call("auth.visible", &json!({"user_id":author,"rules":rules}))?;
+    Ok(result.as_array().is_some_and(|flags| {
+        flags.len() == selected.len()
+            && flags.iter().all(Value::is_boolean)
+            && flags.iter().any(|v| v == true)
+    }))
+}
+
+fn admin_view(cfg: &Value) -> Value {
+    let rules = cfg["routing_rules"].as_str().unwrap_or("").trim();
+    let legacy = cfg["authors"].as_str().is_some_and(|s| !s.is_empty());
+    let selected = if legacy { BTreeSet::new() } else { groups(&cfg["author_groups"]).unwrap_or_default() };
+    json!({
+        "enabled":cfg["enabled"]==1 && !rules.is_empty() && !selected.is_empty(),
+        "legacy":legacy,
+        "revision":cfg["revision"].to_string(), "groups":selected, "boards":cfg["boards"],"rules":rules,
+        "configured":cfg["key_ref"].as_str().is_some_and(|s| !s.is_empty())
+    })
+}
+
 fn admin_fields(view: &Value) -> Value {
+    let options: Map<String, Value> = AUTHOR_GROUPS
+        .iter()
+        .map(|(id, label)| (id.to_string(), json!(label)))
+        .collect();
     json!([
         {"id":"enabled","value":view["enabled"],"default":view["enabled"],
          "type":"switcher","title":"启用 Jev 自动分版",
-         "desc":"指定用户的每条公开新帖都会参与，不限原板块。"},
-        {"id":"authors","value":view["authors"],"default":view["authors"],
-         "type":"user_list","title":"发帖用户","max":AUTHOR_LIMIT,
-         "desc":"仅处理所选用户的新帖，最多选择 100 人。"},
+         "desc":"符合任一所选身份的作者，每条公开新帖都参与分版，不限原板块。"},
+        {"id":"groups","value":view["groups"],"default":view["groups"],
+         "type":"checkbox","title":"权限类型","inline":true,"options":options,
+         "desc":"按发帖人身份匹配，勾选任一项即可。选择「所有登录用户」会覆盖所有登录作者；不选则不处理任何人。"},
         {"id":"boards","value":view["boards"],"default":view["boards"],
          "type":"bbs_list","title":"目标板块","max":BOARD_LIMIT,
          "desc":"最多选择 16 个板块。仅移入作者有权发帖且符合审核要求的公开板块。"},
@@ -102,6 +169,7 @@ pub fn admin(event: &str, input: &Value, call: &mut Host<'_>) -> Result<Value, S
     }
     let t = table(call)?;
     let cfg = config(&t, call)?;
+    let revision = cfg["revision"].as_u64().ok_or("自动分版配置版本无效")?;
     if event == "routing_get" {
         let mut view = admin_view(&cfg);
         view["fields"] = admin_fields(&view);
@@ -116,7 +184,10 @@ pub fn admin(event: &str, input: &Value, call: &mut Host<'_>) -> Result<Value, S
         Some("0") => false,
         _ => return Err("开关无效".into()),
     };
-    let authors = ids(&p["authors"], AUTHOR_LIMIT)?;
+    if p["revision"] != revision.to_string() {
+        return Err("配置已变化，请刷新重试".into());
+    }
+    let selected = groups(&p["groups"])?;
     let boards = ids(&p["boards"], BOARD_LIMIT)?;
     let rules = p["rules"].as_str().unwrap_or("").trim();
     if rules.chars().count() > 1000 {
@@ -125,18 +196,19 @@ pub fn admin(event: &str, input: &Value, call: &mut Host<'_>) -> Result<Value, S
     let key = p["key"].as_str().unwrap_or("").trim();
     let mut reference = cfg["key_ref"].as_str().unwrap_or("").to_string();
     if enabled
-        && (authors.is_empty()
+        && (selected.is_empty()
             || boards.is_empty()
             || rules.is_empty()
             || (reference.is_empty() && key.is_empty()))
     {
-        return Err("启用前请选择发帖用户和目标板块，并填写分版规则和 Jev 密钥".into());
+        return Err("启用前请选择权限类型和目标板块，并填写分版规则和 Jev 密钥".into());
     }
-    let authors = csv(&authors);
+    let audience = json!(selected).to_string();
     let boards = csv(&boards);
     if key.is_empty()
         && cfg["enabled"] == u8::from(enabled)
-        && cfg["authors"] == authors
+        && cfg["authors"] == ""
+        && cfg["author_groups"] == audience
         && cfg["boards"] == boards
         && cfg["routing_rules"] == rules
     {
@@ -162,13 +234,18 @@ pub fn admin(event: &str, input: &Value, call: &mut Host<'_>) -> Result<Value, S
     let ok = call(
         "db.execute",
         &json!({"sql":format!(
-        "UPDATE {t} SET enabled=?,authors=?,boards=?,routing_rules=?,key_ref=?,revision=revision+1,since=UNIX_TIMESTAMP() WHERE id=1 AND revision=?"),
-        "params":[u8::from(enabled),authors,boards,rules,reference,cfg["revision"]]}),
+        "UPDATE {t} SET enabled=?,authors='',author_groups=?,boards=?,routing_rules=?,key_ref=?,revision=revision+1,since=UNIX_TIMESTAMP() WHERE id=1 AND revision=?"),
+        "params":[u8::from(enabled),audience,boards,rules,reference,cfg["revision"]]}),
     )?;
     if ok["affected"] != 1 {
         return Err("配置已变化，请刷新重试".into());
     }
-    Ok(admin_view(&config(&t, call)?))
+    let saved = config(&t, call)?;
+    // Never give an old form another administrator's newer revision token.
+    if saved["revision"].as_u64() != revision.checked_add(1) {
+        return Err("配置已变化，请刷新重试".into());
+    }
+    Ok(admin_view(&saved))
 }
 
 fn allowed(board: u64, user: u64, action: &str, call: &mut Host<'_>) -> Result<bool, String> {
@@ -350,7 +427,11 @@ pub fn published(input: &Value, call: &mut Host<'_>) -> Result<(), String> {
     }
     let t = table(call)?;
     let cfg = config(&t, call)?;
-    if cfg["active"] != 1 || cfg["enabled"] != 1 || !ids(&cfg["authors"], AUTHOR_LIMIT)?.contains(&author) {
+    if cfg["active"] != 1 || cfg["enabled"] != 1 || cfg["authors"] != "" {
+        return Ok(());
+    }
+    let selected = groups(&cfg["author_groups"])?;
+    if !eligible(author, &selected, call)? {
         return Ok(());
     }
     let boards = ids(&cfg["boards"], BOARD_LIMIT)?;
@@ -389,13 +470,10 @@ pub fn published(input: &Value, call: &mut Host<'_>) -> Result<(), String> {
     }
     // Discovering up to BOARD_LIMIT eligible boards can take time. Do not export the earlier snapshot
     // if access, content or policy changed in that interval. The host cannot lock a post across HTTP.
-    if config(&t, call)? != cfg {
-        return Ok(());
-    }
     let Some(fresh) = public_post(id, author, src, kind, since, call)? else {
         return Ok(());
     };
-    if fresh != post {
+    if fresh != post || !eligible(author, &selected, call)? || config(&t, call)? != cfg {
         return Ok(());
     }
     let Some(dest) = decision(&fresh, kind, rules, &candidates, key, call)? else {
@@ -412,7 +490,10 @@ pub fn published(input: &Value, call: &mut Host<'_>) -> Result<(), String> {
         return Ok(());
     }
     // Do not undo an intervening edit/manual move or act on an old policy. Host update has no CAS parameter.
-    if public_post(id, author, src, kind, since, call)?.as_ref() != Some(&post) || config(&t, call)? != cfg {
+    if public_post(id, author, src, kind, since, call)?.as_ref() != Some(&post)
+        || !eligible(author, &selected, call)?
+        || config(&t, call)? != cfg
+    {
         return Ok(());
     }
     call("post.update", &json!({"post_id":id,"actor_id":author,"patch":{"bbs_id":dest}}))
