@@ -45,7 +45,7 @@
           Object.assign({ module: 'usdfan-enhance', action: action }, params),
           { api_type: 'full', signal: controller.signal });
         if (response.code !== 1 || typeof response.data?.revision !== 'string') {
-          throw new Error(response.msg || '分版设置保存失败。');
+          throw new Error(response.msg || (action === 'routing_test' ? 'Jev 测试失败。' : '分版设置操作失败。'));
         }
         return response.data;
       }
@@ -63,7 +63,10 @@
         routeConfigured = data.configured;
         routeTest.disabled = !routeConfigured;
         hadVerifyFilter = data.verify_types.length > 0;
-        routeStatus.textContent = data.configured ? '已配置 Jev 密钥。' : '尚未配置 Jev 密钥。';
+        routeStatus.textContent = data.needs_key_refresh
+          ? '旧版 Jev 凭据格式已失效。请重新填写 API Key 并保存，原有分版规则会保留。'
+          : data.configured ? '已保存 Jev 密钥，可点击「测试 Jev」验证。' : '尚未配置 Jev 密钥。';
+        routeStatus.dataset.level = data.needs_key_refresh ? 'error' : '';
         if (data.legacy) routeStatus.textContent += ' 已暂停旧版按用户分版。请勾选权限类型，确认范围后重新启用并保存。';
       }
       async function testRouting() {

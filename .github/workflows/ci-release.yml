@@ -195,6 +195,9 @@ jobs:
           fi
 
           cat > "$RUNNER_TEMP/usdfan-enhance-release-notes.md" <<'EOF'
+          从 1.6.4 或更早版本升级后，请到「社区增强设置 → 自动分版」重新填写 Jev API Key 并保存一次。
+          新版修正了托管请求头格式。原权限、板块和规则保留，旧密钥无法自动转换。可点击「测试 Jev」用虚构示例验证，可能产生 API 费用。
+
           一个 `.lsmod` 同时支持 PC 和移动端，支持通过 `usdfan-pc-gadget-plugin-updater` 在线检测与一键热更新。
           后台「Telegram 设置 → 内容推送」可单独开启新帖提醒，填写数字频道 ID，复用站点的原生 Telegram Bot。
           群审核在同页单独设置，Cloudflare Worker 由站长按部署说明独立维护。

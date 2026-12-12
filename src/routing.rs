@@ -35,7 +35,7 @@ fn table(call: &mut Host<'_>) -> Result<String, String> {
 pub fn initialize(call: &mut Host<'_>) -> Result<(), String> {
     let t = table(call)?;
     for sql in [
-        format!("CREATE TABLE IF NOT EXISTS {t} (id TINYINT UNSIGNED PRIMARY KEY, active TINYINT UNSIGNED NOT NULL DEFAULT 1, enabled TINYINT UNSIGNED NOT NULL DEFAULT 0, authors TEXT NOT NULL, author_groups VARCHAR(255) NOT NULL DEFAULT '[]', verify_types VARCHAR(4096) NOT NULL DEFAULT '', boards TEXT NOT NULL, routing_rules VARCHAR(1000) NOT NULL DEFAULT '', key_ref VARCHAR(255) NOT NULL DEFAULT '', revision BIGINT UNSIGNED NOT NULL DEFAULT 0, since BIGINT NOT NULL DEFAULT 0) ENGINE=InnoDB"),
+        format!("CREATE TABLE IF NOT EXISTS {t} (id TINYINT UNSIGNED PRIMARY KEY, active TINYINT UNSIGNED NOT NULL DEFAULT 1, enabled TINYINT UNSIGNED NOT NULL DEFAULT 0, authors TEXT NOT NULL, author_groups VARCHAR(255) NOT NULL DEFAULT '[]', verify_types VARCHAR(4096) NOT NULL DEFAULT '', boards TEXT NOT NULL, routing_rules VARCHAR(1000) NOT NULL DEFAULT '', key_ref VARCHAR(255) NOT NULL DEFAULT '', key_is_header TINYINT UNSIGNED NOT NULL DEFAULT 0, revision BIGINT UNSIGNED NOT NULL DEFAULT 0, since BIGINT NOT NULL DEFAULT 0) ENGINE=InnoDB"),
         format!("INSERT IGNORE INTO {t} (id,authors,boards) VALUES (1,'','')"),
         format!("UPDATE {t} SET active=1,revision=revision+1,since=UNIX_TIMESTAMP() WHERE id=1 AND active=0"),
         format!("CREATE TABLE IF NOT EXISTS {t}_seen (post_id BIGINT UNSIGNED PRIMARY KEY) ENGINE=InnoDB"),
@@ -48,6 +48,8 @@ pub fn initialize(call: &mut Host<'_>) -> Result<(), String> {
         ("routing_rules", "VARCHAR(1000) NOT NULL DEFAULT ''"),
         ("author_groups", "VARCHAR(255) NOT NULL DEFAULT '[]'"),
         ("verify_types", "VARCHAR(4096) NOT NULL DEFAULT ''"),
+        // A pre-1.6.5 secret stores JSON. The host cannot export or reformat it.
+        ("key_is_header", "TINYINT UNSIGNED NOT NULL DEFAULT 0"),
     ] {
         if cfg.get(column).is_none() {
             let sql = format!("ALTER TABLE {t} ADD COLUMN {column} {definition}");
@@ -191,7 +193,8 @@ fn admin_view(cfg: &Value) -> Result<Value, String> {
         "enabled":cfg["enabled"]==1 && !rules.is_empty() && !selected.is_empty(),
         "legacy":legacy,
         "revision":cfg["revision"].to_string(), "groups":selected, "boards":cfg["boards"],"rules":rules,
-        "configured":cfg["key_ref"].as_str().is_some_and(|s| !s.is_empty())
+        "configured":key_ref(cfg).is_ok(),
+        "needs_key_refresh":matches!(key_ref(cfg), Err(Failure::LegacyKey))
     }))
 }
 
@@ -302,13 +305,11 @@ pub fn admin(event: &str, input: &Value, call: &mut Host<'_>) -> Result<Value, S
     }
     let key = p["key"].as_str().unwrap_or("").trim();
     let mut reference = cfg["key_ref"].as_str().unwrap_or("").to_string();
-    if enabled
-        && (selected.is_empty()
-            || boards.is_empty()
-            || rules.is_empty()
-            || (reference.is_empty() && key.is_empty()))
-    {
-        return Err("启用前请选择权限类型和目标板块，并填写分版规则和 Jev 密钥".into());
+    if enabled && key.is_empty() {
+        key_ref(&cfg).map_err(|e| e.message())?;
+    }
+    if enabled && (selected.is_empty() || boards.is_empty() || rules.is_empty()) {
+        return Err("启用前请选择权限类型和目标板块，并填写分版规则".into());
     }
     let audience = json!(selected).to_string();
     if key.is_empty()
@@ -325,11 +326,10 @@ pub fn admin(event: &str, input: &Value, call: &mut Host<'_>) -> Result<Value, S
         if key.len() > 512 || !key.bytes().all(|b| b.is_ascii_graphic()) {
             return Err("Jev 密钥格式无效".into());
         }
+        // secret_refs.headers parses HTTP header lines, not a JSON map.
         let reply = call(
             "secret.put",
-            &json!({
-                "scope": SITE, "value": json!({"Authorization":format!("Bearer {key}")}).to_string()
-            }),
+            &json!({"scope": SITE, "value": format!("Authorization: Bearer {key}")}),
         )
         .map_err(|_| "保存 Jev 凭据失败")?;
         reference = reply["secret_ref"]
@@ -338,11 +338,12 @@ pub fn admin(event: &str, input: &Value, call: &mut Host<'_>) -> Result<Value, S
             .ok_or("宿主未返回有效的凭据引用")?
             .into();
     }
+    let is_header = !key.is_empty() || cfg["key_is_header"] == 1;
     let ok = call(
         "db.execute",
         &json!({"sql":format!(
-        "UPDATE {t} SET enabled=?,authors='',author_groups=?,verify_types=?,boards=?,routing_rules=?,key_ref=?,revision=revision+1,since=UNIX_TIMESTAMP() WHERE id=1 AND revision=?"),
-        "params":[u8::from(enabled),audience,types,boards,rules,reference,cfg["revision"]]}),
+        "UPDATE {t} SET enabled=?,authors='',author_groups=?,verify_types=?,boards=?,routing_rules=?,key_ref=?,key_is_header=?,revision=revision+1,since=UNIX_TIMESTAMP() WHERE id=1 AND revision=?"),
+        "params":[u8::from(enabled),audience,types,boards,rules,reference,u8::from(is_header),cfg["revision"]]}),
     )?;
     if ok["affected"] != 1 {
         return Err("配置已变化，请刷新重试".into());
@@ -489,6 +490,7 @@ fn public_post(
 pub enum Failure {
     Check,
     MissingKey,
+    LegacyKey,
     Credential,
     Transport,
     Timeout,
@@ -506,6 +508,7 @@ impl Failure {
         match self {
             Self::Check => "请检查分版配置、帖子和板块读取权限".into(),
             Self::MissingKey => "请先保存 Jev 密钥".into(),
+            Self::LegacyKey => "旧版 Jev 凭据格式已失效，请重新填写 API Key 并保存".into(),
             Self::Credential => "宿主无法使用 Jev 托管凭据，请重新保存密钥".into(),
             Self::Transport => "宿主未能完成 Jev 请求，请检查出站网络和托管凭据".into(),
             Self::Timeout => "Jev 请求超时".into(),
@@ -527,7 +530,11 @@ impl Failure {
 }
 
 fn key_ref(cfg: &Value) -> Result<&str, Failure> {
-    cfg["key_ref"].as_str().filter(|s| s.starts_with("secret:v1:")).ok_or(Failure::MissingKey)
+    let key = cfg["key_ref"].as_str().filter(|s| s.starts_with("secret:v1:")).ok_or(Failure::MissingKey)?;
+    if cfg["key_is_header"] != 1 {
+        return Err(Failure::LegacyKey);
+    }
+    Ok(key)
 }
 
 fn choices() -> Map<String, Value> {
@@ -558,7 +565,7 @@ fn decision(
     let response = call("http.safe_fetch", &json!({"url":ENDPOINT,"site_key":SITE,"method":"POST","headers":{"Content-Type":"application/json"},
         "secret_refs":{"headers":key},"follow_redirects":false,"timeout_ms":5000,"max_bytes":16384,"body":body.to_string()}))
         .map_err(|e| {
-            if e.contains("secret_ref") {
+            if e.contains("secret_ref") || e.contains("invalid HTTP header name") {
                 Failure::Credential
             } else if e.contains("超时") || e.contains("timed out") || e.contains("timeout") {
                 Failure::Timeout
@@ -684,6 +691,52 @@ mod tests {
     }
 
     #[test]
+    fn old_json_secrets_require_reentry_and_new_headers_are_stored_once() {
+        let mut cfg = json!({"revision":3,"enabled":1,"authors":"","author_groups":"[\"login\"]",
+            "verify_types":"","boards":"2,3","routing_rules":"rule","key_ref":"secret:v1:old"});
+        let before = admin_view(&cfg).unwrap();
+        assert_eq!(before["configured"], false);
+        assert_eq!(before["needs_key_refresh"], true);
+        cfg["key_is_header"] = json!(0);
+        let mut input = json!({"is_admin":true,"from_admin":true,"params":{
+            "revision":"3","enabled":"1","groups":"[\"login\"]","boards":"2,3","rules":"rule","key":""
+        }});
+        let mut writes = 0;
+        let mut host = |op: &str, args: &Value| match op {
+            "db.prefix" => Ok(json!("ls_")),
+            "db.query" => Ok(json!([cfg])),
+            "secret.put" => {
+                writes += 1;
+                assert_eq!(args, &json!({"scope":"api.typesafe.ai","value":"Authorization: Bearer example-token"}));
+                Ok(json!({"secret_ref":"secret:v1:new"}))
+            }
+            "db.execute" => {
+                assert!(!args.to_string().contains("example-token"));
+                assert_eq!(args["params"], json!([1,"[\"login\"]","","2,3","rule","secret:v1:new",1,3]));
+                cfg["key_ref"] = args["params"][5].clone();
+                cfg["key_is_header"] = args["params"][6].clone();
+                cfg["revision"] = json!(4);
+                Ok(json!({"affected":1}))
+            }
+            _ => panic!("unexpected operation {op}"),
+        };
+        assert!(admin("routing_test", &input, &mut host).is_err());
+        assert!(admin("routing_save", &input, &mut host).is_err());
+        input["params"]["key"] = json!("bad\r\nX-Test: injected");
+        assert!(admin("routing_save", &input, &mut host).is_err());
+        input["params"]["key"] = json!(" example-token ");
+        let saved = admin("routing_save", &input, &mut host).unwrap();
+        assert_eq!(saved["needs_key_refresh"], false);
+        assert_eq!(saved["configured"], true);
+        assert_eq!(saved["enabled"], true);
+        assert!(!saved.to_string().contains("secret:v1:"));
+        input["params"]["revision"] = json!("4");
+        input["params"]["key"] = json!("");
+        assert_eq!(admin("routing_save", &input, &mut host).unwrap(), saved);
+        assert_eq!(writes, 1);
+    }
+
+    #[test]
     fn only_an_admin_action_can_run_the_fixed_sample() {
         for input in [json!({"is_admin":true}), json!({"from_admin":true})] {
             assert!(admin("routing_test", &input, &mut |_, _| panic!("unexpected host call")).is_err());
@@ -692,7 +745,7 @@ mod tests {
         let mut requests = 0;
         let result = admin("routing_test", &input, &mut |op, args| match op {
             "db.prefix" => Ok(json!("ls_")),
-            "db.query" => Ok(json!([{"revision":3,"key_ref":"secret:v1:ref","routing_rules":"private"}])),
+            "db.query" => Ok(json!([{"revision":3,"key_ref":"secret:v1:ref","key_is_header":1,"routing_rules":"private"}])),
             "http.safe_fetch" => {
                 requests += 1;
                 assert_eq!(args["url"], ENDPOINT);
@@ -737,7 +790,7 @@ mod tests {
                 "db.prefix" => Ok(json!("ls_")),
                 "db.query" => Ok(json!([{"revision":1,"active":1,"enabled":1,"authors":"",
                     "author_groups":"[\"login\"]","boards":"1","since":1,
-                    "routing_rules":"rule","key_ref":"secret:v1:ref"}])),
+                    "routing_rules":"rule","key_ref":"secret:v1:ref","key_is_header":1}])),
                 "auth.visible" => Ok(json!([true])),
                 "post.get" => Ok(json!({"post_id":8,"author_id":7,"bbs_id":0,"kind":"words",
                     "status":"publish","power":"open","published_at":2,"modified_at":2})),
