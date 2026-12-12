@@ -12,61 +12,75 @@
       var form = root.querySelector('#usdfan-tg-form');
       var pushForm = root.querySelector('#usdfan-tg-push-form');
       var routeForm = root.querySelector('#usdfan-route-form');
-      var routeFields = routeForm.querySelector('fieldset');
+      var routeKey = root.querySelector('#usdfan-route-key');
+      var routeSave = root.querySelector('#usdfan-route-save');
+      var routeStatus = root.querySelector('[data-key-status]');
+      var routeMounted = false;
       var tabs = Array.from(root.querySelectorAll('[role="tab"]'));
       var page = this;
       var offset = 0;
       var hasMore = false;
       var controller = new AbortController();
       var busy = false;
-      async function routing(name, params) {
-        routeFields.disabled = true;
-        try {
-          var response = await LS.request('/admin/api/Module/Action', Object.assign({ module: 'usdfan-enhance', action: 'routing_' + name }, params || {}), { api_type: 'full', signal: controller.signal });
-          if (!root.isConnected || controller.signal.aborted) return;
-          if (response.code !== 1) throw new Error(response.msg || '操作失败');
-          var data = response.data;
-          routeForm.elements.enabled.checked = data.enabled === true;
-          routeForm.elements.authors.value = data.authors || '';
-          routeForm.elements.boards.value = data.boards || '';
-          routeForm.elements.rules.value = data.rules || '';
-          if (name === 'get') {
-            var picker = routeForm.elements.board_picker;
-            (data.options || []).forEach(function (board) {
-              picker.add(new Option(board.name + ' (#' + board.id + ')', board.id));
-            });
-            picker.closest('label').hidden = picker.options.length < 2;
-          }
-          routeForm.querySelector('[data-key-status]').textContent = data.configured ? '已配置 Jev 密钥。' : '尚未配置 Jev 密钥。';
-          routeFields.disabled = false;
-          if (name === 'save') message('分版设置已保存。', 'success');
-        } catch (e) {
-          if (!controller.signal.aborted && root.isConnected) {
-            message(e.message || '分版设置请求失败，请重新打开此页。', 'error');
-            if (name === 'save') routeFields.disabled = false;
-          }
-        } finally { routeForm.elements.key.value = ''; }
+      function keyStatus(configured) {
+        routeStatus.textContent = configured ? '已配置 Jev 密钥。' : '尚未配置 Jev 密钥。';
       }
-      function addBoard(e) {
-        var field = routeForm.elements.boards;
-        var ids = field.value.split(/[,，\s]+/).filter(Boolean);
-        if (e.target.value && !ids.includes(e.target.value)) {
-          ids.push(e.target.value);
-          field.value = ids.join(',');
-        }
-        e.target.value = '';
-      }
-      function submitRouting(e) {
-        e.preventDefault();
-        if (routeFields.disabled) return;
-        var fields = routeForm.elements;
-        routing('save', {
-          enabled: fields.enabled.checked ? '1' : '0',
-          authors: fields.authors.value,
-          boards: fields.boards.value,
-          rules: fields.rules.value,
-          key: fields.key.value
+      function validRoutingFields(fields) {
+        var types = { enabled: 'switcher', authors: 'user_list', boards: 'bbs_list', rules: 'textarea' };
+        var ids = Object.keys(types);
+        return Array.isArray(fields) && fields.length === ids.length && ids.every(function (id) {
+          return fields.some(function (field) {
+            return field && field.id === id && field.type === types[id] && typeof field.value === (id === 'enabled' ? 'boolean' : 'string');
+          });
         });
+      }
+      async function mountRouting() {
+        if (routeMounted) return;
+        routeMounted = true;
+        routeStatus.textContent = '正在加载分版设置…';
+        try {
+          if (typeof AdminX.renderFieldForm !== 'function' || typeof AdminX.collectFormData !== 'function') throw new Error();
+          var response = await LS.request('/admin/api/Module/Action', {
+            module: 'usdfan-enhance', action: 'routing_get'
+          }, { api_type: 'full', signal: controller.signal });
+          if (controller.signal.aborted || !root.isConnected) return;
+          if (response.code !== 1 || !response.data || !validRoutingFields(response.data.fields)) throw new Error();
+          if (routeForm.closest('[hidden]')) {
+            routeMounted = false;
+            return;
+          }
+          await AdminX.renderFieldForm(routeForm, response.data.fields, 'usdfan_routing');
+          if (controller.signal.aborted || !root.isConnected) return;
+          keyStatus(response.data.configured);
+          routeKey.disabled = routeSave.disabled = false;
+        } catch (_) {
+          if (!controller.signal.aborted) routeStatus.textContent = '无法加载原生分版表单，请检查 LightSNS 版本并刷新电脑端后台。';
+        }
+      }
+      async function submitRouting(event) {
+        event.preventDefault();
+        if (routeSave.disabled || (event.submitter && event.submitter !== routeSave)) return;
+        routeSave.disabled = routeKey.disabled = routeForm.inert = true;
+        try {
+          var values = AdminX.collectFormData(routeForm);
+          if (!values || typeof values.authors !== 'string' || typeof values.boards !== 'string' || typeof values.rules !== 'string') {
+            throw new Error('原生表单数据不完整，请刷新后重试。');
+          }
+          var response = await LS.request('/admin/api/Module/Action', {
+            module: 'usdfan-enhance', action: 'routing_save',
+            enabled: [true, 1, '1', 'true'].includes(values.enabled) ? '1' : '0',
+            authors: values.authors, boards: values.boards, rules: values.rules, key: routeKey.value
+          }, { api_type: 'full', signal: controller.signal });
+          if (controller.signal.aborted || !root.isConnected) return;
+          if (response.code !== 1) throw new Error(response.msg || '分版设置保存失败。');
+          keyStatus(response.data.configured);
+          message('分版设置已保存。', 'success');
+        } catch (e) {
+          if (!controller.signal.aborted && root.isConnected) message(e.message || '分版设置保存失败。', 'error');
+        } finally {
+          routeKey.value = '';
+          if (!controller.signal.aborted) routeSave.disabled = routeKey.disabled = routeForm.inert = false;
+        }
       }
       function selectTab(tab) {
         tabs.forEach(function (item) {
@@ -75,6 +89,7 @@
           item.tabIndex = selected ? 0 : -1;
           document.getElementById(item.getAttribute('aria-controls')).hidden = !selected;
         });
+        if (tab.id === 'usdfan-route-tab') mountRouting();
       }
       function tabKey(event) {
         var index = tabs.indexOf(event.target);
@@ -123,7 +138,9 @@
       }
       async function action(name, params) {
         if (busy) return;
-        busy = true; root.querySelectorAll('button').forEach(function (b) { b.disabled = true; });
+        busy = true;
+        var buttons = root.querySelectorAll('.usdfan-tg-tabs button:enabled, .usdfan-tg-controls button:enabled:not(#usdfan-route-save)');
+        buttons.forEach(function (b) { b.disabled = true; });
         try {
           var response = await LS.request('/admin/api/Module/Action', Object.assign({ module: 'usdfan-enhance', action: 'telegram_admin_' + name }, params || {}), { api_type: 'full', timeout: 60000, signal: controller.signal });
           if (!root.isConnected) return;
@@ -144,7 +161,7 @@
             if (['save', 'sync', 'webhook_remove'].indexOf(name) !== -1) root.querySelector('#usdfan-tg-sync').textContent = '尚未确认云端状态，请检查后重新同步。';
           }
         }
-        finally { busy = false; if (root.isConnected) root.querySelectorAll('button').forEach(function (b) { b.disabled = false; }); }
+        finally { busy = false; if (root.isConnected) buttons.forEach(function (b) { b.disabled = false; }); }
       }
       function click(event) {
         var button = event.target.closest('button'); if (!button || !root.contains(button)) return;
@@ -163,9 +180,7 @@
         event.preventDefault();
         action('push_save', { config: JSON.stringify({ enabled: pushForm.elements.enabled.checked, channel_id: pushForm.elements.channel_id.value }) });
       }
-      routeForm.elements.board_picker.addEventListener('change', addBoard);
       routeForm.addEventListener('submit', submitRouting);
-      routing('get');
       root.addEventListener('click', click);
       root.addEventListener('keydown', tabKey);
       form.addEventListener('submit', submit);
@@ -177,7 +192,7 @@
         controller.abort();
         root.removeEventListener('click', click);
         root.removeEventListener('keydown', tabKey);
-        routeForm.elements.board_picker.removeEventListener('change', addBoard);
+        routeKey.value = '';
         routeForm.removeEventListener('submit', submitRouting);
         form.removeEventListener('submit', submit);
         pushForm.removeEventListener('submit', submitPush);

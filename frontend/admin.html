@@ -7,28 +7,23 @@
     <button type="button" role="tab" id="usdfan-route-tab" aria-controls="usdfan-route-panel" aria-selected="false" tabindex="-1">自动分版</button>
   </div>
   <section id="usdfan-route-panel" role="tabpanel" aria-labelledby="usdfan-route-tab" hidden>
-    <form id="usdfan-route-form" class="usdfan-tg-card">
-      <fieldset disabled>
-        <legend>Jev 自动分版</legend>
-        <label class="usdfan-tg-check"><input name="enabled" type="checkbox">仅为指定用户的新帖启用</label>
-        <label>指定发帖用户 ID<input name="authors" type="text" maxlength="4096" placeholder="101,203"><small>最多 100 个用户。多个 ID 用逗号或空格分隔，留空不处理任何人。</small></label>
-        <label>添加目标板块<select name="board_picker"><option value="">从公开板块选择…</option></select></label>
-        <label>目标板块 ID<input name="boards" type="text" maxlength="4096" placeholder="3,8,12"><small>也可直接填写或删除 ID，最多 16 个。指定用户的每条公开新帖都会参与，不限原板块。只能移入作者有权限的候选板块。</small></label>
-        <label>分版规则<textarea name="rules" rows="4" maxlength="1000" placeholder="例如：交易工具的使用问题归工具交流，纯行情讨论归市场观察。"></textarea><small>启用时必填，最多 1000 字。Jev 同时读取各候选板块当前的名称和简介。请勿填写隐私信息或密钥。</small></label>
-        <label>TypeSafe Jev API Key<input name="key" type="password" maxlength="512" autocomplete="new-password" spellcheck="false"><small>只发送公开帖类型、标题和摘要，以及分版规则和候选板块资料；不上传媒体。可能产生 API 费用。密钥不回显，留空保留。</small></label>
-        <span data-key-status></span>
-        <div class="usdfan-tg-actions"><button type="submit" class="adminx-btn adminx-btn-primary">保存分版设置</button></div>
-      </fieldset>
-    </form>
+    <div class="usdfan-tg-card">
+      <form id="usdfan-route-form" autocomplete="off"></form>
+      <div class="usdfan-tg-controls">
+        <label>TypeSafe Jev API Key<input id="usdfan-route-key" type="password" maxlength="512" autocomplete="new-password" spellcheck="false" disabled><small>留空保留已有密钥。只发送公开帖类型、标题和摘要，以及分版规则和候选板块资料；不上传媒体。可能产生 API 费用。</small></label>
+        <span data-key-status role="status"></span>
+        <div class="usdfan-tg-actions"><button id="usdfan-route-save" form="usdfan-route-form" type="submit" class="adminx-btn adminx-btn-primary" disabled>保存分版设置</button></div>
+      </div>
+    </div>
   </section>
-  <section id="usdfan-tg-push-panel" role="tabpanel" aria-labelledby="usdfan-tg-push-tab" hidden>
+  <section id="usdfan-tg-push-panel" class="usdfan-tg-controls" role="tabpanel" aria-labelledby="usdfan-tg-push-tab" hidden>
     <form id="usdfan-tg-push-form" class="usdfan-tg-card">
       <label class="usdfan-tg-check"><input name="enabled" type="checkbox" role="switch">启用推送</label>
       <label>频道 ID<input name="channel_id" type="text" placeholder="-100…" maxlength="20" autocomplete="off"><small>填写数字频道 ID，并给 Bot 配置在频道中发布消息的权限。</small></label>
       <div class="usdfan-tg-actions"><button type="submit" class="adminx-btn adminx-btn-primary">保存推送设置</button></div>
     </form>
   </section>
-  <section id="usdfan-tg-review-panel" role="tabpanel" aria-labelledby="usdfan-tg-review-tab">
+  <section id="usdfan-tg-review-panel" class="usdfan-tg-controls" role="tabpanel" aria-labelledby="usdfan-tg-review-tab">
   <div class="usdfan-tg-card"><h3>审核设置</h3>
     <p id="usdfan-tg-native"></p>
     <form id="usdfan-tg-form">
