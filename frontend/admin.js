@@ -24,6 +24,8 @@
       var routeStatus = root.querySelector('[data-key-status]');
       var routeMounted = false;
       var routeRevision;
+      var hasVerifyOptions = false;
+      var hadVerifyFilter = false;
       var filterReady = false;
       var tabs = Array.from(root.querySelectorAll('[role="tab"]'));
       var page = this;
@@ -40,15 +42,24 @@
         routeStatus.textContent = configured ? '已配置 Jev 密钥。' : '尚未配置 Jev 密钥。';
       }
       function validRoutingFields(fields) {
-        var types = { enabled: 'switcher', groups: 'checkbox', boards: 'bbs_list', rules: 'textarea' };
+        var types = { enabled: 'switcher', groups: 'checkbox', verify_types: 'checkbox', boards: 'bbs_list', rules: 'textarea' };
         var ids = Object.keys(types);
         return Array.isArray(fields) && fields.length === ids.length && ids.every(function (id) {
           return fields.some(function (field) {
             if (!field || field.id !== id || field.type !== types[id]) return false;
-            if (id === 'groups') return Array.isArray(field.value) && field.options && Object.keys(field.options).length > 0;
+            if (field.type === 'checkbox') {
+              if (!Array.isArray(field.value) || !field.options || typeof field.options !== 'object' || Array.isArray(field.options)) return false;
+              var keys = Object.keys(field.options);
+              return (id === 'verify_types' || keys.length > 0) && field.value.every(function (v) { return keys.includes(v); });
+            }
             return typeof field.value === (id === 'enabled' ? 'boolean' : 'string');
           });
         });
+      }
+      function selectedTypes(values) {
+        if (!hasVerifyOptions && values.verify_types === undefined) return [];
+        if (!Array.isArray(values.verify_types)) throw new Error('无法读取所选认证类型，请刷新后重试。');
+        return values.verify_types;
       }
       async function mountRouting() {
         if (routeMounted) return;
@@ -65,8 +76,16 @@
             routeMounted = false;
             return;
           }
+          var types = response.data.fields.find(function (f) { return f.id === 'verify_types'; });
+          var saved = types.value.slice();
+          hasVerifyOptions = Object.keys(types.options).length > 0;
+          hadVerifyFilter = saved.length > 0;
           await AdminX.renderFieldForm(routeForm, response.data.fields, 'usdfan_routing');
           if (controller.signal.aborted || !root.isConnected) return;
+          if (response.data.groups.includes('verify')) {
+            var rendered = selectedTypes(AdminX.collectFormData(routeForm));
+            if (rendered.length !== saved.length || saved.some(function (id) { return !rendered.includes(id); })) throw new Error();
+          }
           routeRevision = response.data.revision;
           keyStatus(response.data.configured);
           if (response.data.legacy) routeStatus.textContent += ' 已暂停旧版按用户分版。请勾选权限类型，确认范围后重新启用并保存。';
@@ -84,13 +103,18 @@
           if (!values || !Array.isArray(values.groups) || typeof values.boards !== 'string' || typeof values.rules !== 'string') {
             throw new Error('原生表单数据不完整，请刷新后重试。');
           }
+          var verify = values.groups.includes('verify');
+          var types = verify ? selectedTypes(values) : [];
+          if (verify && hadVerifyFilter && !types.length && !window.confirm('清空指定类型后，将匹配所有有效认证用户。确认保存？')) return;
           var response = await LS.request('/admin/api/Module/Action', {
             module: 'usdfan-enhance', action: 'routing_save',
+            verify_types: JSON.stringify(types),
             enabled: checked(values.enabled) ? '1' : '0', revision: routeRevision,
             groups: JSON.stringify(values.groups), boards: values.boards, rules: values.rules, key: routeKey.value
           }, { api_type: 'full', signal: controller.signal });
           if (controller.signal.aborted || !root.isConnected) return;
           if (response.code !== 1) throw new Error(response.msg || '分版设置保存失败。');
+          if (verify) hadVerifyFilter = types.length > 0;
           routeRevision = response.data.revision;
           keyStatus(response.data.configured);
           message('分版设置已保存。', 'success');

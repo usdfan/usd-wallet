@@ -1,7 +1,7 @@
 {
   "module": {
     "id": "usdfan-enhance",
-    "version": "1.6.2",
+    "version": "1.6.3",
     "display-name": "USD.FAN 社区增强",
     "summary": "提供 Jev 新帖自动分版、Telegram 频道推送和入群审核、权限导航按钮，以及双端 USD / USDT 钱包增强。"
   },

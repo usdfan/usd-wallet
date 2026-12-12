@@ -1,6 +1,6 @@
 //! Classify newly published, guest-visible posts; LightSNS remains the authority on moves.
 use serde_json::{json, Map, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 type Host<'a> = dyn FnMut(&str, &Value) -> Result<Value, String> + 'a;
 const SITE: &str = "api.typesafe.ai";
@@ -35,7 +35,7 @@ fn table(call: &mut Host<'_>) -> Result<String, String> {
 pub fn initialize(call: &mut Host<'_>) -> Result<(), String> {
     let t = table(call)?;
     for sql in [
-        format!("CREATE TABLE IF NOT EXISTS {t} (id TINYINT UNSIGNED PRIMARY KEY, active TINYINT UNSIGNED NOT NULL DEFAULT 1, enabled TINYINT UNSIGNED NOT NULL DEFAULT 0, authors TEXT NOT NULL, author_groups VARCHAR(255) NOT NULL DEFAULT '[]', boards TEXT NOT NULL, routing_rules VARCHAR(1000) NOT NULL DEFAULT '', key_ref VARCHAR(255) NOT NULL DEFAULT '', revision BIGINT UNSIGNED NOT NULL DEFAULT 0, since BIGINT NOT NULL DEFAULT 0) ENGINE=InnoDB"),
+        format!("CREATE TABLE IF NOT EXISTS {t} (id TINYINT UNSIGNED PRIMARY KEY, active TINYINT UNSIGNED NOT NULL DEFAULT 1, enabled TINYINT UNSIGNED NOT NULL DEFAULT 0, authors TEXT NOT NULL, author_groups VARCHAR(255) NOT NULL DEFAULT '[]', verify_types VARCHAR(4096) NOT NULL DEFAULT '', boards TEXT NOT NULL, routing_rules VARCHAR(1000) NOT NULL DEFAULT '', key_ref VARCHAR(255) NOT NULL DEFAULT '', revision BIGINT UNSIGNED NOT NULL DEFAULT 0, since BIGINT NOT NULL DEFAULT 0) ENGINE=InnoDB"),
         format!("INSERT IGNORE INTO {t} (id,authors,boards) VALUES (1,'','')"),
         format!("UPDATE {t} SET active=1,revision=revision+1,since=UNIX_TIMESTAMP() WHERE id=1 AND active=0"),
         format!("CREATE TABLE IF NOT EXISTS {t}_seen (post_id BIGINT UNSIGNED PRIMARY KEY) ENGINE=InnoDB"),
@@ -55,6 +55,13 @@ pub fn initialize(call: &mut Host<'_>) -> Result<(), String> {
         call(
             "db.execute",
             &json!({"sql":format!("ALTER TABLE {t} ADD COLUMN author_groups VARCHAR(255) NOT NULL DEFAULT '[]'")}),
+        )?;
+    }
+    // The old "verify" power included all certified authors. An empty filter preserves that scope.
+    if cfg.get("verify_types").is_none() {
+        call(
+            "db.execute",
+            &json!({"sql":format!("ALTER TABLE {t} ADD COLUMN verify_types VARCHAR(4096) NOT NULL DEFAULT ''")}),
         )?;
     }
     call(
@@ -113,35 +120,115 @@ fn groups(raw: &Value) -> Result<BTreeSet<String>, String> {
     Ok(selected.into_iter().collect())
 }
 
-fn eligible(author: u64, selected: &BTreeSet<String>, call: &mut Host<'_>) -> Result<bool, String> {
-    if selected.is_empty() || author == 0 {
+// A malformed filter must never become the host's unrestricted empty list.
+// The native form sends a JSON string array; the settings row stores canonical CSV.
+fn verify_ids(raw: &Value) -> Result<BTreeSet<u64>, String> {
+    let invalid = "认证类型无效，请刷新后重新选择";
+    let text = raw.as_str().filter(|s| s.len() <= 16_384).ok_or(invalid)?;
+    let items: Vec<&str> = if text.starts_with('[') {
+        serde_json::from_str(text).map_err(|_| invalid)?
+    } else if text.is_empty() {
+        vec![]
+    } else {
+        text.split(',').collect()
+    };
+    let mut ids = BTreeSet::new();
+    for item in items {
+        let id = item.parse::<u64>().map_err(|_| invalid)?;
+        if id == 0 || id.to_string() != item {
+            return Err(invalid.into());
+        }
+        ids.insert(id);
+    }
+    if csv(&ids).len() > 4096 {
+        return Err("选择的认证类型过多".into());
+    }
+    Ok(ids)
+}
+
+fn verify_catalog(call: &mut Host<'_>) -> Result<BTreeMap<u64, String>, String> {
+    let invalid = "无法读取站点认证类型，请刷新重试";
+    let catalog = call("verify.types", &json!({"include_disabled":true})).map_err(|_| invalid)?;
+    let mut options = BTreeMap::new();
+    for row in catalog["types"].as_array().ok_or(invalid)? {
+        let id = row["type_id"].as_u64().filter(|n| *n > 0).ok_or(invalid)?;
+        let name = row["name"].as_str().map(str::trim).filter(|s| !s.is_empty()).ok_or(invalid)?;
+        let mut label = name.to_owned();
+        if !row["enabled"].as_bool().ok_or(invalid)? {
+            label.push_str("（已停用，原持有人仍有效）");
+        }
+        if options.insert(id, label).is_some() {
+            return Err(invalid.into());
+        }
+    }
+    Ok(options)
+}
+
+fn eligible(
+    author: u64,
+    selected: &BTreeSet<String>,
+    types: &BTreeSet<u64>,
+    call: &mut Host<'_>,
+) -> Result<bool, String> {
+    let mut rules = vec![];
+    for power in selected {
+        if power == "verify" && !types.is_empty() {
+            // Never send an empty verify_types rule if all requested types disappeared.
+            // Other powers are separate OR branches, unaffected by catalog failure.
+            let Ok(options) = verify_catalog(call) else { continue };
+            let valid: Vec<_> = types.iter().copied().filter(|id| options.contains_key(id)).collect();
+            if !valid.is_empty() {
+                rules.push(json!({"power":power,"verify_types":valid}));
+            }
+        } else {
+            rules.push(json!({"power":power}));
+        }
+    }
+    if rules.is_empty() || author == 0 {
         return Ok(false);
     }
-    let rules: Vec<_> = selected
-        .iter()
-        .map(|power| json!({"power":power}))
-        .collect();
     let result = call("auth.visible", &json!({"user_id":author,"rules":rules}))?;
     Ok(result.as_array().is_some_and(|flags| {
-        flags.len() == selected.len()
+        flags.len() == rules.len()
             && flags.iter().all(Value::is_boolean)
             && flags.iter().any(|v| v == true)
     }))
 }
 
-fn admin_view(cfg: &Value) -> Value {
+fn admin_view(cfg: &Value) -> Result<Value, String> {
     let rules = cfg["routing_rules"].as_str().unwrap_or("").trim();
     let legacy = cfg["authors"].as_str().is_some_and(|s| !s.is_empty());
     let selected = if legacy { BTreeSet::new() } else { groups(&cfg["author_groups"]).unwrap_or_default() };
-    json!({
+    let types: Vec<_> = verify_ids(&cfg["verify_types"])?.iter().map(u64::to_string).collect();
+    Ok(json!({
+        "verify_types":types,
         "enabled":cfg["enabled"]==1 && !rules.is_empty() && !selected.is_empty(),
         "legacy":legacy,
         "revision":cfg["revision"].to_string(), "groups":selected, "boards":cfg["boards"],"rules":rules,
         "configured":cfg["key_ref"].as_str().is_some_and(|s| !s.is_empty())
-    })
+    }))
 }
 
-fn admin_fields(view: &Value) -> Value {
+fn admin_fields(view: &Value, call: &mut Host<'_>) -> Value {
+    // routing_get is a module action: populate the native options here, not via admin.page.
+    let catalog = verify_catalog(call);
+    let unavailable = catalog.is_err();
+    let mut types = Map::new();
+    for (id, name) in catalog.unwrap_or_default() {
+        let label = name.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+            .replace('"', "&quot;").replace('\'', "&#39;");
+        types.insert(id.to_string(), json!(label));
+    }
+    let hint = if unavailable {
+        "认证类型加载失败，请刷新后重试。"
+    } else if types.is_empty() {
+        "站点尚未配置认证类型。留空表示任意有效认证。"
+    } else {
+        "可多选，留空表示任意有效认证。仅限制「认证用户」这一项，不影响其他身份。"
+    };
+    for id in view["verify_types"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+        types.entry(id).or_insert_with(|| json!(if unavailable { "暂时无法核实" } else { "已失效，请取消勾选" }));
+    }
     let options: Map<String, Value> = AUTHOR_GROUPS
         .iter()
         .map(|(id, label)| (id.to_string(), json!(label)))
@@ -153,6 +240,9 @@ fn admin_fields(view: &Value) -> Value {
         {"id":"groups","value":view["groups"],"default":view["groups"],
          "type":"checkbox","title":"权限类型","inline":true,"options":options,
          "desc":"按发帖人身份匹配，勾选任一项即可。选择「所有登录用户」会覆盖所有登录作者；不选则不处理任何人。"},
+        {"id":"verify_types","value":view["verify_types"],"default":view["verify_types"],
+         "type":"checkbox","title":"指定认证类型","inline":true,"options":types,
+         "dependency":["groups","any","verify"],"desc":hint},
         {"id":"boards","value":view["boards"],"default":view["boards"],
          "type":"bbs_list","title":"目标板块","max":BOARD_LIMIT,
          "desc":"最多选择 16 个板块。仅移入作者有权发帖且符合审核要求的公开板块。"},
@@ -171,8 +261,8 @@ pub fn admin(event: &str, input: &Value, call: &mut Host<'_>) -> Result<Value, S
     let cfg = config(&t, call)?;
     let revision = cfg["revision"].as_u64().ok_or("自动分版配置版本无效")?;
     if event == "routing_get" {
-        let mut view = admin_view(&cfg);
-        view["fields"] = admin_fields(&view);
+        let mut view = admin_view(&cfg)?;
+        view["fields"] = admin_fields(&view, call);
         return Ok(view);
     }
     if event != "routing_save" {
@@ -188,6 +278,25 @@ pub fn admin(event: &str, input: &Value, call: &mut Host<'_>) -> Result<Value, S
         return Err("配置已变化，请刷新重试".into());
     }
     let selected = groups(&p["groups"])?;
+    let types = if selected.contains("verify") {
+        // A missing control from a cached form is not an intentional clear.
+        if !p["verify_types"].as_str().is_some_and(|s| s.starts_with('[')) {
+            return Err("请刷新后台并重新选择认证类型".into());
+        }
+        let ids = verify_ids(&p["verify_types"])?;
+        let filter = csv(&ids);
+        // A deleted type or catalog outage must not prevent turning off the existing policy.
+        if enabled || cfg["verify_types"] != filter {
+            let options = verify_catalog(call)?;
+            if ids.iter().any(|id| !options.contains_key(id)) {
+                return Err("所选认证类型已失效，请刷新后重新选择".into());
+            }
+        }
+        filter
+    } else {
+        // A hidden field may not be submitted. Retain, but do not apply, its saved values.
+        cfg["verify_types"].as_str().ok_or("请更新分版设置")?.to_owned()
+    };
     let boards = ids(&p["boards"], BOARD_LIMIT)?;
     let rules = p["rules"].as_str().unwrap_or("").trim();
     if rules.chars().count() > 1000 {
@@ -209,10 +318,11 @@ pub fn admin(event: &str, input: &Value, call: &mut Host<'_>) -> Result<Value, S
         && cfg["enabled"] == u8::from(enabled)
         && cfg["authors"] == ""
         && cfg["author_groups"] == audience
+        && cfg["verify_types"] == types
         && cfg["boards"] == boards
         && cfg["routing_rules"] == rules
     {
-        return Ok(admin_view(&cfg));
+        return admin_view(&cfg);
     }
     if !key.is_empty() {
         if key.len() > 512 || !key.bytes().all(|b| b.is_ascii_graphic()) {
@@ -234,8 +344,8 @@ pub fn admin(event: &str, input: &Value, call: &mut Host<'_>) -> Result<Value, S
     let ok = call(
         "db.execute",
         &json!({"sql":format!(
-        "UPDATE {t} SET enabled=?,authors='',author_groups=?,boards=?,routing_rules=?,key_ref=?,revision=revision+1,since=UNIX_TIMESTAMP() WHERE id=1 AND revision=?"),
-        "params":[u8::from(enabled),audience,boards,rules,reference,cfg["revision"]]}),
+        "UPDATE {t} SET enabled=?,authors='',author_groups=?,verify_types=?,boards=?,routing_rules=?,key_ref=?,revision=revision+1,since=UNIX_TIMESTAMP() WHERE id=1 AND revision=?"),
+        "params":[u8::from(enabled),audience,types,boards,rules,reference,cfg["revision"]]}),
     )?;
     if ok["affected"] != 1 {
         return Err("配置已变化，请刷新重试".into());
@@ -245,7 +355,7 @@ pub fn admin(event: &str, input: &Value, call: &mut Host<'_>) -> Result<Value, S
     if saved["revision"].as_u64() != revision.checked_add(1) {
         return Err("配置已变化，请刷新重试".into());
     }
-    Ok(admin_view(&saved))
+    admin_view(&saved)
 }
 
 fn allowed(board: u64, user: u64, action: &str, call: &mut Host<'_>) -> Result<bool, String> {
@@ -431,7 +541,12 @@ pub fn published(input: &Value, call: &mut Host<'_>) -> Result<(), String> {
         return Ok(());
     }
     let selected = groups(&cfg["author_groups"])?;
-    if !eligible(author, &selected, call)? {
+    let types = if selected.contains("verify") {
+        verify_ids(&cfg["verify_types"])?
+    } else {
+        BTreeSet::new()
+    };
+    if !eligible(author, &selected, &types, call)? {
         return Ok(());
     }
     let boards = ids(&cfg["boards"], BOARD_LIMIT)?;
@@ -473,7 +588,7 @@ pub fn published(input: &Value, call: &mut Host<'_>) -> Result<(), String> {
     let Some(fresh) = public_post(id, author, src, kind, since, call)? else {
         return Ok(());
     };
-    if fresh != post || !eligible(author, &selected, call)? || config(&t, call)? != cfg {
+    if fresh != post || !eligible(author, &selected, &types, call)? || config(&t, call)? != cfg {
         return Ok(());
     }
     let Some(dest) = decision(&fresh, kind, rules, &candidates, key, call)? else {
@@ -491,7 +606,7 @@ pub fn published(input: &Value, call: &mut Host<'_>) -> Result<(), String> {
     }
     // Do not undo an intervening edit/manual move or act on an old policy. Host update has no CAS parameter.
     if public_post(id, author, src, kind, since, call)?.as_ref() != Some(&post)
-        || !eligible(author, &selected, call)?
+        || !eligible(author, &selected, &types, call)?
         || config(&t, call)? != cfg
     {
         return Ok(());
