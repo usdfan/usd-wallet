@@ -29,6 +29,14 @@
           routeForm.elements.enabled.checked = data.enabled === true;
           routeForm.elements.authors.value = data.authors || '';
           routeForm.elements.boards.value = data.boards || '';
+          routeForm.elements.rules.value = data.rules || '';
+          if (name === 'get') {
+            var picker = routeForm.elements.board_picker;
+            (data.options || []).forEach(function (board) {
+              picker.add(new Option(board.name + ' (#' + board.id + ')', board.id));
+            });
+            picker.closest('label').hidden = picker.options.length < 2;
+          }
           routeForm.querySelector('[data-key-status]').textContent = data.configured ? '已配置 Jev 密钥。' : '尚未配置 Jev 密钥。';
           routeFields.disabled = false;
           if (name === 'save') message('分版设置已保存。', 'success');
@@ -39,9 +47,26 @@
           }
         } finally { routeForm.elements.key.value = ''; }
       }
+      function addBoard(e) {
+        var field = routeForm.elements.boards;
+        var ids = field.value.split(/[,，\s]+/).filter(Boolean);
+        if (e.target.value && !ids.includes(e.target.value)) {
+          ids.push(e.target.value);
+          field.value = ids.join(',');
+        }
+        e.target.value = '';
+      }
       function submitRouting(e) {
         e.preventDefault();
-        if (!routeFields.disabled) routing('save', { enabled: routeForm.elements.enabled.checked ? '1' : '0', authors: routeForm.elements.authors.value, boards: routeForm.elements.boards.value, key: routeForm.elements.key.value });
+        if (routeFields.disabled) return;
+        var fields = routeForm.elements;
+        routing('save', {
+          enabled: fields.enabled.checked ? '1' : '0',
+          authors: fields.authors.value,
+          boards: fields.boards.value,
+          rules: fields.rules.value,
+          key: fields.key.value
+        });
       }
       function selectTab(tab) {
         tabs.forEach(function (item) {
@@ -138,6 +163,7 @@
         event.preventDefault();
         action('push_save', { config: JSON.stringify({ enabled: pushForm.elements.enabled.checked, channel_id: pushForm.elements.channel_id.value }) });
       }
+      routeForm.elements.board_picker.addEventListener('change', addBoard);
       routeForm.addEventListener('submit', submitRouting);
       routing('get');
       root.addEventListener('click', click);
@@ -151,6 +177,7 @@
         controller.abort();
         root.removeEventListener('click', click);
         root.removeEventListener('keydown', tabKey);
+        routeForm.elements.board_picker.removeEventListener('change', addBoard);
         routeForm.removeEventListener('submit', submitRouting);
         form.removeEventListener('submit', submit);
         pushForm.removeEventListener('submit', submitPush);
