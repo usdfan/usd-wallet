@@ -7,7 +7,7 @@
     {
       "type": "notice",
       "style": "info",
-      "content": "Jev 自动分版请在电脑端后台「社区增强设置 → 自动分版」中选择用户和板块。Telegram 入群审核也在该侧栏页面中管理，包含 Cloudflare 配对、群配置、审核记录和失败重试。Bot Username 和 Token 复用主题设置 → 登录注册 → 第三方登录 → Telegram。"
+      "content": "Jev 自动分版请在电脑端后台「社区增强设置 → 自动分版」中勾选发帖人权限类型并选择目标板块。Telegram 入群审核也在该侧栏页面中管理，包含 Cloudflare 配对、群配置、审核记录和失败重试。Bot Username 和 Token 复用主题设置 → 登录注册 → 第三方登录 → Telegram。"
     },
     {
       "type": "notice",
