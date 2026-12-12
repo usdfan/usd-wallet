@@ -5,6 +5,7 @@ use sha2::{Digest, Sha256};
 use tiny_keccak::{Hasher, Keccak};
 
 mod navigation;
+mod routing;
 mod telegram;
 
 struct Module;
@@ -244,14 +245,23 @@ fn dispatch(event: &str, input: &Value) -> Result<Value, String> {
         "install" | "update" | "enable" => {
             telegram::initialize(&mut host_call, true)?;
             telegram::push::initialize(&mut host_call)?;
+            routing::initialize(&mut host_call)?;
             register()
         },
         "disable" | "uninstall" => {
+            routing::suspend(&mut host_call)?;
             telegram::shutdown(&mut host_call)?;
             unregister()
         },
         "admin.page" => telegram::handle(event, input, host_call),
-        "post.published" => telegram::push::published(input, host_call),
+        "routing_get" | "routing_save" => routing::admin(event, input, &mut host_call),
+        "post.published" => {
+            let push = telegram::push::published(input, host_call);
+            if routing::published(input, &mut host_call).is_err() {
+                let _ = host_call("log.write", &json!({"level":"warn","message":"自动分版未完成；请检查设置及宿主日志","extra":{"post_id":input.pointer("/payload/post_id").and_then(Value::as_u64)}}));
+            }
+            push
+        },
         action if action.starts_with("telegram_") => telegram::handle(action, input, host_call),
         "slot.html" => {
             let mut output = Map::new();
