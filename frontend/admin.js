@@ -11,12 +11,38 @@
       if (!root) return;
       var form = root.querySelector('#usdfan-tg-form');
       var pushForm = root.querySelector('#usdfan-tg-push-form');
+      var routeForm = root.querySelector('#usdfan-route-form');
+      var routeFields = routeForm.querySelector('fieldset');
       var tabs = Array.from(root.querySelectorAll('[role="tab"]'));
       var page = this;
       var offset = 0;
       var hasMore = false;
       var controller = new AbortController();
       var busy = false;
+      async function routing(name, params) {
+        routeFields.disabled = true;
+        try {
+          var response = await LS.request('/admin/api/Module/Action', Object.assign({ module: 'usdfan-enhance', action: 'routing_' + name }, params || {}), { api_type: 'full', signal: controller.signal });
+          if (!root.isConnected || controller.signal.aborted) return;
+          if (response.code !== 1) throw new Error(response.msg || '操作失败');
+          var data = response.data;
+          routeForm.elements.enabled.checked = data.enabled === true;
+          routeForm.elements.authors.value = data.authors || '';
+          routeForm.elements.boards.value = data.boards || '';
+          routeForm.querySelector('[data-key-status]').textContent = data.configured ? '已配置 Jev 密钥。' : '尚未配置 Jev 密钥。';
+          routeFields.disabled = false;
+          if (name === 'save') message('分版设置已保存。', 'success');
+        } catch (e) {
+          if (!controller.signal.aborted && root.isConnected) {
+            message(e.message || '分版设置请求失败，请重新打开此页。', 'error');
+            if (name === 'save') routeFields.disabled = false;
+          }
+        } finally { routeForm.elements.key.value = ''; }
+      }
+      function submitRouting(e) {
+        e.preventDefault();
+        if (!routeFields.disabled) routing('save', { enabled: routeForm.elements.enabled.checked ? '1' : '0', authors: routeForm.elements.authors.value, boards: routeForm.elements.boards.value, key: routeForm.elements.key.value });
+      }
       function selectTab(tab) {
         tabs.forEach(function (item) {
           var selected = item === tab;
@@ -112,6 +138,8 @@
         event.preventDefault();
         action('push_save', { config: JSON.stringify({ enabled: pushForm.elements.enabled.checked, channel_id: pushForm.elements.channel_id.value }) });
       }
+      routeForm.addEventListener('submit', submitRouting);
+      routing('get');
       root.addEventListener('click', click);
       root.addEventListener('keydown', tabKey);
       form.addEventListener('submit', submit);
@@ -123,6 +151,7 @@
         controller.abort();
         root.removeEventListener('click', click);
         root.removeEventListener('keydown', tabKey);
+        routeForm.removeEventListener('submit', submitRouting);
         form.removeEventListener('submit', submit);
         pushForm.removeEventListener('submit', submitPush);
       };
